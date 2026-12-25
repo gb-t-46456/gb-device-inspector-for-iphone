@@ -7,7 +7,7 @@
 本仓库是独立的 GB 设备调试器/控制器 iPhone App 工程（`GBDeviceInspector.xcodeproj`）：
 
 - **GB Device Inspector**：局域网国标（GB）控制端 / 调试端，用 SwiftUI 提供扫码添加设备、已保存设备、mDNS 发现、关联、会话、模型、业务、ACL 操作界面与详细分层调试日志。
-- 协议栈、物模型、设备端服务、二维码格式与控制器协议引擎来自外部公共库仓库 `gb-t-46456-core-swift`（最低 `0.4.0`）：
+- 协议栈、物模型、设备端服务、二维码格式与控制器协议引擎来自外部公共库仓库 `gb-t-46456-core-swift`（最低 `0.5.0`）：
   - `GBDeviceCoreKit` 聚合导出 `GBCodec` / `GBCrypto` / `GBModel` / `GBTransport` / `GBStack` / `GBPairing`（含 `GBDeviceQRCode`）。
   - `GBInspectorKit` 提供 `GBInspectorClient` 状态机、`GBMDNSBrowser`、`GBRemoteModelParser`、`InspectorModels`、`InspectorLog`。
 - 设备模拟器位于独立仓库 `gb-t-46456-device-simulator-for-mac`，设备启动后在详情页生成并显示与本 App 共享的 `GBDeviceQRCode` 添加设备二维码。
@@ -58,10 +58,10 @@ Makefile                             project / check-project / build
 `GBDeviceQRCode`（核心库 `Sources/GBPairing/GBDeviceQRCode.swift`，规范见核心库 `doc/PAIRING_QR.md`）：
 
 ```
-gb://?did=<22hex>&host=<ip-or-host>&port=<udp>&psrc=<2hex>&ps=<11digits>[&name=<text>]
+gb://?did=<22hex>&host=<ip-or-host>&port=<udp>&psrc=<2hex>&ps=<11digits>
 ```
 
-- `gb://` 精简最小配对集（无动作与版本参数）；`did` 11 字节；`host` 为 IP 或主机名；`port` 为 UDP 端口；`psrc` 配对码来源（`GBPasscodeSource`：`0x00` 静态、`0x01` 产品动态 PIN、`0x02` 配置动态 PIN、`0x03` 扫描产品二维码、`0x04` 扫描配置二维码、`0x05` NFC、`0xFF` No-OOB）；No-OOB 省略 `ps`；可选 `name` 设备名称。
+- `gb://` 精简最小配对集（无动作与版本参数）；`did` 11 字节；`host` 为 IP 或主机名；`port` 为 UDP 端口；`psrc` 配对码来源（`GBPasscodeSource`：`0x00` 静态、`0x01` 产品动态 PIN、`0x02` 配置动态 PIN、`0x03` 扫描产品二维码、`0x04` 扫描配置二维码、`0x05` NFC、`0xFF` No-OOB）；No-OOB 省略 `ps`；不携带设备名称，默认显示 `GB Device <DID 后 4 位>`。
 - `cap/cat/catcode/model/piq/type` 不再出现在二维码中；连接后通过明文 `ProductInfoRequest` 读取 ModelID、CategoryCode、ProductInfoQueryID 并更新已保存设备（`SavedDevice.update(fromProductInfo:)`）。核心库 `parse(_:)` 仍兼容旧版 `gb-t-46456://add?v=1|2` 并保留 v1 元数据到可选属性，`encodedString()` 始终输出 `gb://?...`。
 - 严格校验：未知 scheme/action/version、缺字段、重复字段、非法字段值均抛出 `GBDeviceQRCodeError`；生成字段顺序固定、十六进制小写规范化并做 URL 百分号编码。
 - App 只调用 `GBDeviceQRCode.parse(_:)` / 使用已解析属性，`SavedDevice.init(qr:)` / `update(from:)` 保存解析结果；模拟器通过 `GBDeviceQRCode(configuration:host:port:passcodeSource:)` 生成展示，两端共享同一契约。

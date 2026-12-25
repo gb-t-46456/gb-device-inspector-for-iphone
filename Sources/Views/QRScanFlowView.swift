@@ -581,8 +581,6 @@ private struct QRImportConfirmView: View {
 
 extension GBDeviceQRCode {
     var displayName: String {
-        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !trimmed.isEmpty { return trimmed }
-        return "GB Device \(did.hexString.suffix(4).uppercased())"
+        "GB Device \(did.hexString.suffix(4).uppercased())"
     }
 }

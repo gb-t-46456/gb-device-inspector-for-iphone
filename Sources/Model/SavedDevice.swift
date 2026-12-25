@@ -4,9 +4,10 @@ import GBInspectorKit
 
 /// A device added to the iPhone inspector from a pairing QR code.
 ///
-/// The current QR payload carries only the LAN host, UDP port, DID, pairing
-/// passcode settings and an optional name. Model / category / product-info
-/// metadata are filled in from plaintext product info after connecting.
+/// The current QR payload carries only the LAN host, UDP port, DID and pairing
+/// passcode settings. The local display name defaults to `GB Device <last 4 DID
+/// chars>`, and model / category / product-info metadata are filled in from
+/// plaintext product info after connecting.
 struct SavedDevice: Codable, Identifiable, Hashable {
     var id: UUID
     var name: String
@@ -27,10 +28,9 @@ struct SavedDevice: Codable, Identifiable, Hashable {
     var lastSeenAt: Date
 
     init(qr: GBDeviceQRCode) {
-        let trimmedName = qr.name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let didHex = qr.did.hexString.uppercased()
         self.id = UUID()
-        self.name = trimmedName.isEmpty ? "GB Device \(didHex.suffix(4))" : trimmedName
+        self.name = Self.defaultName(forDIDHex: didHex)
         self.host = qr.host
         self.port = qr.port
         self.didHex = didHex
@@ -68,10 +68,6 @@ struct SavedDevice: Codable, Identifiable, Hashable {
             savedLTKHex = nil
             savedLTKIDHex = nil
         }
-        if let trimmedName = qr.name?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !trimmedName.isEmpty {
-            name = trimmedName
-        }
         host = qr.host
         port = qr.port
         didHex = newDID
@@ -96,6 +92,10 @@ struct SavedDevice: Codable, Identifiable, Hashable {
             categoryID = Self.categoryID(fromCategoryCode: info.categoryCode)
         }
         lastSeenAt = now
+    }
+
+    static func defaultName(forDIDHex didHex: String) -> String {
+        "GB Device \(didHex.suffix(4).uppercased())"
     }
 
     private static func categoryID(fromCategoryCode data: Data) -> String? {

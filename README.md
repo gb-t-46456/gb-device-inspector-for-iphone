@@ -2,11 +2,11 @@
 
 GB 智能家居互联互通（第 1 部分：局域网接入要求）iPhone 控制端 / 设备调试器。通过扫描设备显示的添加设备二维码（或 mDNS 发现、手动输入地址）添加并连接国标设备，覆盖传输同步、产品信息、配置关联、安全会话、本地模型查询、业务交互、ACL 管理与详细分层调试日志。
 
-本仓库只包含 iPhone App 与工程配置；协议栈、物模型、二维码格式与控制器协议引擎来自独立的公共库仓库 [gb-t-46456-core-swift](https://github.com/openxiot/gb-t-46456-core-swift) 的 `GBDeviceCoreKit` 与 `GBInspectorKit` 两个 product（最低版本 `0.4.0`）。
+本仓库只包含 iPhone App 与工程配置；协议栈、物模型、二维码格式与控制器协议引擎来自独立的公共库仓库 [gb-t-46456-core-swift](https://github.com/openxiot/gb-t-46456-core-swift) 的 `GBDeviceCoreKit` 与 `GBInspectorKit` 两个 product（最低版本 `0.5.0`）。
 
 ## 功能概览
 
-- **扫码添加设备**：点击“扫码添加设备”，使用相机扫描 [gb-t-46456-device-simulator-for-mac](https://github.com/openxiot/gb-t-46456-device-simulator-for-mac) 设备启动后显示的添加设备二维码。二维码为精简 `gb://` 格式，调试端解析其中的 DID、局域网地址、UDP 端口、配对码来源 / 配对码与可选设备名称，确认后保存到本机；ModelID、CategoryCode、ProductInfoQueryID 等元数据在连接后通过明文产品信息自动补全。
+- **扫码添加设备**：点击“扫码添加设备”，使用相机扫描 [gb-t-46456-device-simulator-for-mac](https://github.com/openxiot/gb-t-46456-device-simulator-for-mac) 设备启动后显示的添加设备二维码。二维码为精简 `gb://` 格式，调试端解析其中的 DID、局域网地址、UDP 端口与配对码来源 / 配对码，确认后保存到本机并默认命名为 `GB Device <DID 后 4 位>`；ModelID、CategoryCode、ProductInfoQueryID 等元数据在连接后通过明文产品信息自动补全。
   - 二维码格式由核心库 `GBDeviceQRCode` 统一定义与校验（见核心库 `doc/PAIRING_QR.md`），App 端不重复实现解析逻辑。
   - 模拟器环境或相机不可用 / 未授权时，可从模拟器复制二维码内容，再在扫码页使用“粘贴二维码内容”完成添加。
 - **已保存设备**：扫码添加的设备持久化保存在本机（按 DID 去重；重复扫码会刷新地址、端口与配对码，同时保留已派生的 LTK、本地设备 ID 与已读取的产品元数据）。列表展示设备名称、地址、DID 以及当前连接 / 已保存 LTK 标记，支持一键连接、左滑连接 / 删除与详情页删除确认。
@@ -27,7 +27,7 @@ GB 智能家居互联互通（第 1 部分：局域网接入要求）iPhone 控�
 - iOS 17+
 - Xcode 27+ / Swift 5 语言模式
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen)（仅修改 `project.yml` 后重新生成工程时需要）
-- 远程 Swift Package `https://github.com/openxiot/gb-t-46456-core-swift.git`，版本 `0.4.0` 起：
+- 远程 Swift Package `https://github.com/openxiot/gb-t-46456-core-swift.git`，版本 `0.5.0` 起：
   - `GBDeviceCoreKit`：协议栈、物模型、设备端服务（含 `GBPairing` / `GBDeviceQRCode`）
   - `GBInspectorKit`：控制器协议引擎（状态机、DNS-SD 浏览、远端模型解析、日志）
 

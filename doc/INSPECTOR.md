@@ -21,7 +21,7 @@ App (SwiftUI / UIKit / AVFoundation)
                  └─ 解析/校验（本 App 扫码添加、确认页、SavedDevice）
 ```
 
-- 核心库仓库 `gb-t-46456-core-swift` 提供 `GBDeviceCoreKit`（含 `GBPairing`）与 `GBInspectorKit`；本仓库仅依赖这两个 product（`project.yml` 中从 `0.4.0` 起），不复制协议栈、二维码或控制器引擎实现。
+- 核心库仓库 `gb-t-46456-core-swift` 提供 `GBDeviceCoreKit`（含 `GBPairing`）与 `GBInspectorKit`；本仓库仅依赖这两个 product（`project.yml` 中从 `0.5.0` 起），不复制协议栈、二维码或控制器引擎实现。
 - 本仓库是纯 iOS App 工程，没有 `Package.swift`（依赖 UIKit / AVFoundation，无法在 macOS 上 `swift build`）；Xcode 工程由 `project.yml` 经 XcodeGen 生成。
 - 设备模拟器仓库 `gb-t-46456-device-simulator-for-mac` 也依赖 `GBDeviceCoreKit`，设备启动后使用同一个 `GBDeviceQRCode` 生成二维码，保证二维码字段、校验规则与默认能力位一致。
 - 控制器没有设备端 mDNS 广播、ACL 存储、默认属性值等设备侧逻辑，只保留控制端视角的状态与本地保存的设备信息。
@@ -31,17 +31,17 @@ App (SwiftUI / UIKit / AVFoundation)
 `GBDeviceQRCode` 定义的二维码文本格式（`gb://` 最小配对集）：
 
 ```
-gb://?did=<22hex>&host=<ip-or-host>&port=<udp>&psrc=<2hex>&ps=<11digits>[&name=<text>]
+gb://?did=<22hex>&host=<ip-or-host>&port=<udp>&psrc=<2hex>&ps=<11digits>
 ```
 
 - `gb` scheme 直接标识配网格式，无动作与版本参数；`did` 11 字节设备 DID；`host` 为局域网 IP 或主机名；`port` 为设备 UDP 端口。
 - `psrc` 为 `GBPasscodeSource` 原始值：`0x00` 静态配对码、`0x01` 产品动态 PIN、`0x02` 配置动态 PIN、`0x03` 扫描产品二维码、`0x04` 扫描配置二维码、`0x05` NFC、`0xFF` No-OOB；No-OOB 省略 `ps`。
-- 可选 `name` 为设备展示名（UTF-8 文本，百分号编码）；未提供时以 `GB Device <DID 后 4 位>` 作为本地显示名。
+- 二维码不携带设备名称；本地默认显示 `GB Device <DID 后 4 位>`（旧版 payload 中的 `name` 被忽略）。
 - `cap/cat/catcode/model/piq/type` 不再包含在二维码中：连接设备后通过明文 `ProductInfoRequest` 读取 ModelID、CategoryCode、ProductInfoQueryID，其中 CategoryID 可由 CategoryCode 前 2 字节推导，并更新本地保存的 `SavedDevice`。
 - 核心库严格校验字段顺序、重复/缺失字段、十六进制格式、端口与字段取值范围，生成时对文本字段做 URL 百分号编码；解析错误以 `GBDeviceQRCodeError` 抛出。`parse(_:)` 仍兼容旧版 `gb-t-46456://add?v=1|2`（保留 v1 额外元数据到可选属性），`encodedString()` 始终输出 `gb://?...`。
-- 模拟器在模拟设备启动、UDP 端口绑定后，以设备实际配置的 DID / 可选名称 / 首选配对码来源与当前绑定的端口、局域网地址生成二维码；回环地址或配置关联窗口关闭时会显示提示。
+- 模拟器在模拟设备启动、UDP 端口绑定后，以设备实际配置的 DID / 首选配对码来源与当前绑定的端口、局域网地址生成二维码；回环地址或配置关联窗口关闭时会显示提示。
 
-本 App 只调用 `GBDeviceQRCode.parse(_:)` 获取解析结果，确认页直接读取解析后的属性（当前格式仅展示名称、主机、UDP 端口、DID 与配对凭据）；`SavedDevice.init(qr:)` / `update(from:)` 将字段写入本地设备记录，不另写一套解析规则。
+本 App 只调用 `GBDeviceQRCode.parse(_:)` 获取解析结果，确认页直接读取解析后的属性（当前格式仅展示默认名称、主机、UDP 端口、DID 与配对凭据）；`SavedDevice.init(qr:)` / `update(from:)` 将字段写入本地设备记录，不另写一套解析规则。
 
 ## 3. 扫码添加设备流程
 
@@ -63,7 +63,7 @@ gb://?did=<22hex>&host=<ip-or-host>&port=<udp>&psrc=<2hex>&ps=<11digits>[&name=<
 ### 3.3 解析确认
 
 - `handlePayload(_:)` 调用 `GBDeviceQRCode.parse`：成功进入确认页 `QRImportConfirmView`；失败进入无效页显示 `error.localizedDescription`，可“重新扫描”或取消。
-- 确认页展示：设备名称（二维码 `name`，为空时回退 `"GB Device <DID 后 4 位>"`）、主机、UDP 端口、DID（若扫描的是旧版 v1 二维码，还会展示 CategoryID / CategoryCode / ModelID / 能力位 / ProductInfoQueryID / Type URN）；配对凭据区展示口令来源与配对码（No-OOB 显示不使用），并说明后续自动配对流程。
+- 确认页展示：默认设备名称（`"GB Device <DID 后 4 位>"`）、主机、UDP 端口、DID（若扫描的是旧版 v1 二维码，还会展示 CategoryID / CategoryCode / ModelID / 能力位 / ProductInfoQueryID / Type URN）；配对凭据区展示口令来源与配对码（No-OOB 显示不使用），并说明后续自动配对流程。
 - 操作：“添加并连接”触发 `store.add(qr:)`，关闭扫码 Cover，向 `NavigationStack` 追加 `.saved(saved.id)` 路由，并立即调用 `store.pairSavedDevice(id:)`；“扫描其他二维码”回到相机扫描；“取消”关闭整个流程。
 
 ## 4. 已保存设备与一键连接配对
@@ -73,7 +73,7 @@ gb://?did=<22hex>&host=<ip-or-host>&port=<udp>&psrc=<2hex>&ps=<11digits>[&name=<
 `SavedDevice: Codable, Identifiable, Hashable` 字段：本地 `id: UUID`、显示名称、host、port、DID hex、配对码与来源原始值、可选产品元数据（能力位、CategoryID / CategoryCode / ModelID / ProductInfoQueryID、Type URN）、可选已保存 LTK / LTK ID、添加时间与最近更新时间。当前格式二维码只填充连接与配对字段；产品元数据在读取明文产品信息后由 `update(fromProductInfo:)` 补全并持久化。
 
 - 持久化方式：`InspectorStore` 将排序后的数组 JSON 编码写入 `UserDefaults`，key 为 `io.openxiot.gb.iphone.devices.v1`；启动时解码并按 `lastSeenAt` 倒序加载。
-- `add(qr:)` 按 DID（大小写不敏感）查找：已存在则调用 `update(from:)` 刷新地址、端口、DID、配对码与来源、最近更新时间，名称非空时更新；QR 中可选的旧版元数据非空时覆盖，当前格式二维码不会清空已读取的元数据；若 DID 变化则清除旧 LTK；保留原 UUID、已保存 LTK 与已读取的产品元数据。不存在则新建记录。
+- `add(qr:)` 按 DID（大小写不敏感）查找：已存在则调用 `update(from:)` 刷新地址、端口、DID、配对码与来源、最近更新时间，保留本地名称；QR 中可选的旧版元数据非空时覆盖，当前格式二维码不会清空已读取的元数据；若 DID 变化则清除旧 LTK；保留原 UUID、已保存 LTK 与已读取的产品元数据。不存在则新建记录。
 - `SavedDevice.hasSavedLTK` 要求保存的 LTK 能解析为 16 字节；`passcodeSource` 回退 `.staticPasscode`。
 - 删除设备：`deleteSavedDevice(id:)` 若为当前活动已保存设备则先断开连接，再移除记录并持久化。详情页删除前有确认弹窗；列表支持左滑删除。
 - 敏感材料说明：已保存 LTK / LTK ID 仅保存在本机 App 沙盒的 `UserDefaults` 中用于后续免配对建会话；删除设备会一并移除本地保存的 LTK。调试日志与详情页都会展示 LTK / PAKE transcript 等材料，注意不要分享给不可信方。
@@ -119,7 +119,7 @@ gb://?did=<22hex>&host=<ip-or-host>&port=<udp>&psrc=<2hex>&ps=<11digits>[&name=<
 
 ## 7. 测试与验证
 
-- 二维码编解码单测在核心库 `Tests/GBPairingTests/GBDeviceQRCodeTests.swift`（`gb://` 最小字段往返、旧版 v1/v2 解析转码、字段校验、No-OOB、动态口令与错误分支等 12 个用例）。
+- 二维码编解码单测在核心库 `Tests/GBPairingTests/GBDeviceQRCodeTests.swift`（`gb://` 无 `name` 最小字段往返、旧版 v1/v2 解析转码并忽略 `name`、字段校验、No-OOB、动态口令与错误分支等 12 个用例）。
 - 控制器回环集成测试在核心库 `Tests/GBInspectorKitTests/GBInspectorClientTests.swift`：不依赖真实网络，通过 `LoopbackLink` 把 `GBInspectorClient` 与真实 `GBDeviceServer` 对接，覆盖完整控制流程与分层日志、事件上报、动态 PIN / No-OOB、手动 DID 校验等。本仓库修改交互/配对逻辑时应在核心库运行 `swift test`。
 - 本仓库验证命令：
   ```bash
