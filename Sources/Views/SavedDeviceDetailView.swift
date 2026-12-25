@@ -163,6 +163,22 @@ struct SavedDeviceDetailView: View {
             LabeledRow(title: L("Host", "主机", "主機"), value: device.host, mono: true)
             LabeledRow(title: L("UDP port", "UDP 端口", "UDP 連接埠"), value: "\(device.port)", mono: true)
             LabeledRow(title: L("Device DID", "设备 DID", "裝置 DID"), value: device.didHex, mono: true)
+            if let formatVersion = device.formatVersion {
+                LabeledRow(
+                    title: L("QR format", "二维码格式", "QR Code 格式"),
+                    value: "GB/T 46456 Appendix E.1 (v\(formatVersion))",
+                    mono: true
+                )
+            }
+            if let vendorIDHex = device.vendorIDHex {
+                LabeledRow(title: "VendorID", value: vendorIDHex, mono: true)
+            }
+            if let brandID = device.brandID {
+                LabeledRow(title: "BrandID", value: brandID, mono: true)
+            }
+            if let descriptionCodeHex = device.descriptionCodeHex {
+                LabeledRow(title: "DescriptionCode", value: descriptionCodeHex, mono: true)
+            }
             if let categoryID = device.categoryID {
                 LabeledRow(title: "CategoryID", value: categoryID, mono: true)
             }

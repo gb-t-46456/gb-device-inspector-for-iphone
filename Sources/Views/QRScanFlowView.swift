@@ -506,6 +506,22 @@ private struct QRImportConfirmView: View {
             LabeledRow(title: L("Host", "主机", "主機"), value: qr.host, mono: true)
             LabeledRow(title: L("UDP port", "UDP 端口", "UDP 連接埠"), value: "\(qr.port)", mono: true)
             LabeledRow(title: L("Device DID", "设备 DID", "裝置 DID"), value: qr.did.hexString, mono: true)
+            if let formatVersion = qr.formatVersion {
+                LabeledRow(
+                    title: L("QR format", "二维码格式", "QR Code 格式"),
+                    value: "GB/T 46456 Appendix E.1 (v\(formatVersion))",
+                    mono: true
+                )
+            }
+            if let vendorID = qr.vendorID {
+                LabeledRow(title: "VendorID", value: vendorID.hexString, mono: true)
+            }
+            if let brandID = qr.brandID {
+                LabeledRow(title: "BrandID", value: brandID, mono: true)
+            }
+            if let descriptionCode = qr.descriptionCode {
+                LabeledRow(title: "DescriptionCode", value: descriptionCode.hexString, mono: true)
+            }
             if let categoryID = qr.categoryID {
                 LabeledRow(title: "CategoryID", value: categoryID, mono: true)
             }
@@ -524,6 +540,8 @@ private struct QRImportConfirmView: View {
             }
             if let productInfoQueryID = qr.productInfoQueryID {
                 LabeledRow(title: "ProductInfoQueryID", value: productInfoQueryID, mono: true)
+            } else if let queryIDData = qr.productInfoQueryIDData, !queryIDData.isEmpty {
+                LabeledRow(title: "ProductInfoQueryID", value: queryIDData.hexString, mono: true)
             }
             if let typeURN = qr.typeURN, !typeURN.isEmpty {
                 LabeledRow(title: L("Type URN", "类型 URN", "類型 URN"), value: typeURN, mono: true)

@@ -4,10 +4,11 @@ import GBInspectorKit
 
 /// A device added to the iPhone inspector from a pairing QR code.
 ///
-/// The current QR payload carries only the LAN host, UDP port, DID and pairing
-/// passcode settings. The local display name defaults to `GB Device <last 4 DID
-/// chars>`, and model / category / product-info metadata are filled in from
-/// plaintext product info after connecting.
+/// Appendix E.1 QR payloads carry the vendor/brand/description codes,
+/// capability, product info query ID and E.1.7 static passcode; the LAN host
+/// and full DID come from the optional `m` vendor extension. Legacy QR payloads
+/// may additionally carry category/model/type metadata. Model and category
+/// details are also refreshed from plaintext product info after connecting.
 struct SavedDevice: Codable, Identifiable, Hashable {
     var id: UUID
     var name: String
@@ -22,6 +23,10 @@ struct SavedDevice: Codable, Identifiable, Hashable {
     var modelIDHex: String?
     var productInfoQueryID: String?
     var typeURN: String?
+    var formatVersion: UInt8?
+    var vendorIDHex: String?
+    var brandID: String?
+    var descriptionCodeHex: String?
     var savedLTKHex: String?
     var savedLTKIDHex: String?
     var addedAt: Date
@@ -42,6 +47,10 @@ struct SavedDevice: Codable, Identifiable, Hashable {
         self.modelIDHex = qr.modelID?.hexString
         self.productInfoQueryID = qr.productInfoQueryID
         self.typeURN = qr.typeURN
+        self.formatVersion = qr.formatVersion
+        self.vendorIDHex = qr.vendorID?.hexString.uppercased()
+        self.brandID = qr.brandID
+        self.descriptionCodeHex = qr.descriptionCode?.hexString.uppercased()
         self.savedLTKHex = nil
         self.savedLTKIDHex = nil
         let now = Date()
@@ -79,6 +88,10 @@ struct SavedDevice: Codable, Identifiable, Hashable {
         if let modelID = qr.modelID { modelIDHex = modelID.hexString }
         if let productInfoQueryID = qr.productInfoQueryID { self.productInfoQueryID = productInfoQueryID }
         if let typeURN = qr.typeURN, !typeURN.isEmpty { self.typeURN = typeURN }
+        if let formatVersion = qr.formatVersion { self.formatVersion = formatVersion }
+        if let vendorID = qr.vendorID { vendorIDHex = vendorID.hexString.uppercased() }
+        if let brandID = qr.brandID { self.brandID = brandID }
+        if let descriptionCode = qr.descriptionCode { descriptionCodeHex = descriptionCode.hexString.uppercased() }
         lastSeenAt = now
     }
 

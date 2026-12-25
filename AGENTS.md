@@ -7,8 +7,8 @@
 本仓库是独立的 GB 设备调试器/控制器 iPhone App 工程（`GBDeviceInspector.xcodeproj`）：
 
 - **GB Device Inspector**：局域网国标（GB）控制端 / 调试端，用 SwiftUI 提供扫码添加设备、已保存设备、mDNS 发现、关联、会话、模型、业务、ACL 操作界面与详细分层调试日志。
-- 协议栈、物模型、设备端服务、二维码格式与控制器协议引擎来自外部公共库仓库 `gb-t-46456-core-swift`（最低 `0.5.0`）：
-  - `GBDeviceCoreKit` 聚合导出 `GBCodec` / `GBCrypto` / `GBModel` / `GBTransport` / `GBStack` / `GBPairing`（含 `GBDeviceQRCode`）。
+- 协议栈、物模型、设备端服务、二维码格式与控制器协议引擎来自外部公共库仓库 `gb-t-46456-core-swift`（最低 `0.6.0`）：
+  - `GBDeviceCoreKit` 聚合导出 `GBCodec`（含 `GBManualPasscode`）/ `GBCrypto` / `GBModel` / `GBTransport` / `GBStack` / `GBPairing`（含附录 E.1 `GBDeviceQRCode`）。
   - `GBInspectorKit` 提供 `GBInspectorClient` 状态机、`GBMDNSBrowser`、`GBRemoteModelParser`、`InspectorModels`、`InspectorLog`。
 - 设备模拟器位于独立仓库 `gb-t-46456-device-simulator-for-mac`，设备启动后在详情页生成并显示与本 App 共享的 `GBDeviceQRCode` 添加设备二维码。
 
@@ -32,7 +32,7 @@
 project.yml                         XcodeGen：target / scheme GBDeviceInspector，iOS 17，依赖远端 GBDeviceCoreKit 与 GBInspectorKit
 Sources/
   GBDeviceInspectorApp.swift        @main SwiftUI App，注入 InspectorStore / AppSettings
-  Model/SavedDevice.swift           Codable 已保存设备（DID、地址、端口、配对凭据、能力位、品类、LTK 等）
+  Model/SavedDevice.swift           Codable 已保存设备（DID、地址、端口、配对凭据、E.1 格式元数据、能力位、品类、LTK 等）
   Model/InspectorStore.swift        @MainActor ObservableObject：客户端与浏览器回调、串行操作驱动、
                                     保存设备 UserDefaults 持久化、扫码添加、一键配对/会话、表单状态
   Support/AppLocalization.swift     三语本地化与语言持久化（io.openxiot.gb.iphone.inspector.language）
@@ -55,16 +55,18 @@ Makefile                             project / check-project / build
 
 ## 二维码格式速查
 
-`GBDeviceQRCode`（核心库 `Sources/GBPairing/GBDeviceQRCode.swift`，规范见核心库 `doc/PAIRING_QR.md`）：
+`GBDeviceQRCode`（核心库 `Sources/GBPairing/GBDeviceQRCode.swift` 与 `GBAppendixE1QRCode.swift`，规范见核心库 `doc/PAIRING_QR.md`）：
 
 ```
-gb://?did=<22hex>&host=<ip-or-host>&port=<udp>&psrc=<2hex>&ps=<11digits>
+gb=<base64url(表 E.1 载荷)>&m=<v1. 厂商扩展>
 ```
 
-- `gb://` 精简最小配对集（无动作与版本参数）；`did` 11 字节；`host` 为 IP 或主机名；`port` 为 UDP 端口；`psrc` 配对码来源（`GBPasscodeSource`：`0x00` 静态、`0x01` 产品动态 PIN、`0x02` 配置动态 PIN、`0x03` 扫描产品二维码、`0x04` 扫描配置二维码、`0x05` NFC、`0xFF` No-OOB）；No-OOB 省略 `ps`；不携带设备名称，默认显示 `GB Device <DID 后 4 位>`。
-- `cap/cat/catcode/model/piq/type` 不再出现在二维码中；连接后通过明文 `ProductInfoRequest` 读取 ModelID、CategoryCode、ProductInfoQueryID 并更新已保存设备（`SavedDevice.update(fromProductInfo:)`）。核心库 `parse(_:)` 仍兼容旧版 `gb-t-46456://add?v=1|2` 并保留 v1 元数据到可选属性，`encodedString()` 始终输出 `gb://?...`。
-- 严格校验：未知 scheme/action/version、缺字段、重复字段、非法字段值均抛出 `GBDeviceQRCodeError`；生成字段顺序固定、十六进制小写规范化并做 URL 百分号编码。
-- App 只调用 `GBDeviceQRCode.parse(_:)` / 使用已解析属性，`SavedDevice.init(qr:)` / `update(from:)` 保存解析结果；模拟器通过 `GBDeviceQRCode(configuration:host:port:passcodeSource:)` 生成展示，两端共享同一契约。
+- 独立二维码文本或 HTTPS fragment `https://<host>/<path>#gb=...&m=...`，总长 ≤128 ASCII；`gb` 严格 base64url 无 `=` 填充且必须为规范编码。
+- 表 E.1 载荷：`[Version(3)|Capability(16)|RFU(5)] + VendorID(3B) + BrandID(1B) + ProductInfoQueryIDLen(1B) + ProductInfoQueryID + DescriptionCode(3B) + OOBPasscode(11 ASCII 数字，满足 E.1.7 校验位) + 可选 [ManuLen(1B)+Manu] + CRC16/IH(2B)`；Version=1、RFU=0、CRC 小端。
+- E.1 二维码固定口令来源 `0x03 scanProductQR`，能力位需含 bit 2（扫描产品二维码）与 bit 5（静态口令）；No-OOB 禁止携带 E.1 二维码。
+- 厂商扩展 `m=v1.<base64url>`：`vendorDID(8B，DID 后 8 字节) + addressType(1B：1=IPv4 4B，2=hostname/IPv6 UTF-8) + addressLength(1B) + address + port(2B 大端)`；完整 DID = 载荷 `vendorID` + `m` 中 `vendorDID`。格式未识别或缺失 `m` 时 `parse(_:)` 抛出 `missingField("m")`（不提供连接提示）。
+- `SavedDevice` 保存解析结果：连接字段 + `formatVersion` / `vendorIDHex` / `brandID` / `descriptionCodeHex` 等 E.1 元数据；`QRScanFlowView` 确认页与详情页展示 QR format / VendorID / BrandID / DescriptionCode。核心库仍兼容解析旧版 `gb://?...` / `gb-t-46456://add?v=1|2`，但 `encodedString()` 始终输出 E.1。
+- App 只调用 `GBDeviceQRCode.parse(_:)` / 使用已解析属性，`SavedDevice.init(qr:)` / `update(from:)` 保存解析结果；模拟器通过 `GBDeviceQRCode(configuration:host:port:)` 生成展示，两端共享同一契约。设备名称不编码在二维码中，默认显示 `GB Device <DID 后 4 位>`。
 
 ## 协议要点速查（控制器侧）
 
@@ -77,7 +79,7 @@ gb://?did=<22hex>&host=<ip-or-host>&port=<udp>&psrc=<2hex>&ps=<11digits>
 - 业务返回码（`retCode`）：`0 SUCCESS`、`1 FAILURE`、`11 PARTIAL_SUCCESS`、`12 VALID_TIME_EXPIRED`、`13 TIMED_VALIDATION_UNSUPPORTED`、`14 TIME_NOT_SYNCHRONIZED`。
 - 删除最后一条 ACL 记录：设备在回复/通知后恢复出厂设置（清会话、ACL、默认值、时间同步并重开配置关联窗口），控制器会收到会话关闭 / ACL 删除通知。
 - 线程模型：`GBInspectorClient` 为 `@unchecked Sendable`，内部串行队列 `io.openxiot.gb.inspector.client`；UI 层 `InspectorStore` 在 `@MainActor`，所有回调经 `DispatchQueue.main.async` 回到主线程，操作通过 `isBusy` 串行化，`operationGeneration` 丢弃过期结果。
-- 已保存设备持久化：`SavedDevice` 数组以 JSON 存入 `UserDefaults`，key 为 `io.openxiot.gb.iphone.devices.v1`；按 DID（大小写不敏感）upsert，保留原有本地 UUID、已保存 LTK 与已读取的产品元数据，DID 变化时清除 LTK。`capability/categoryID/categoryCodeHex/modelIDHex/productInfoQueryID` 为可选字段：二维码不携带，连接后读取明文产品信息时自动补全。LTK 属于本机调试用敏感材料，仅保存在 App 沙盒，删除设备会同时移除本地 LTK。
+- 已保存设备持久化：`SavedDevice` 数组以 JSON 存入 `UserDefaults`，key 为 `io.openxiot.gb.iphone.devices.v1`；按 DID（大小写不敏感）upsert，保留原有本地 UUID、已保存 LTK 与已读取的产品元数据，DID 变化时清除 LTK。`formatVersion/vendorIDHex/brandID/descriptionCodeHex` 为可选 E.1 元数据字段；`capability/categoryID/categoryCodeHex/modelIDHex/productInfoQueryID` 为可选字段，其中能力位/ProductInfoQueryID 可由 E.1 载荷填充，ModelID/CategoryCode 等连接后读取明文产品信息时自动补全。旧记录缺少新字段时按 `nil` 解码。LTK 属于本机调试用敏感材料，仅保存在 App 沙盒，删除设备会同时移除本地 LTK。
 - 一键配对：`pairSavedDevice(id:)` 在单个操作代内顺序执行连接 → 明文产品信息（并持久化 ModelID/CategoryCode/PIQ 元数据）→ 已保存 LTK 直接建会话（失败回退关联）或使用二维码配对码关联 → 建会话 → 持久化 LTK/LTK ID；UnitName 为空时回退 `GB Inspector`。
 - 日志：`InspectorLogger` 默认缓冲 20,000 条；每条日志包含 level/category/title/detail/direction/opcode/peer/hex；界面与引擎缓冲同时维护。
 - 更多协议细节与物模型设计以核心库仓库 `gb-t-46456-core-swift` 的 `AGENTS.md` / `doc/DESIGN.md` / `doc/PAIRING_QR.md` 为准。
@@ -91,7 +93,7 @@ xcodebuild -project GBDeviceInspector.xcodeproj -scheme GBDeviceInspector \
   -configuration Debug -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build
 ```
 
-- 二维码编解码测试位于核心库仓库 `gb-t-46456-core-swift` 的 `Tests/GBPairingTests/GBDeviceQRCodeTests.swift`（11 个用例）。
+- 二维码编解码测试位于核心库仓库 `gb-t-46456-core-swift` 的 `Tests/GBPairingTests/GBDeviceQRCodeTests.swift`（17 个用例，覆盖附录 E.1 表 E.1 / CRC16/IH / base64url / E.1.7 口令 / HTTPS fragment / `m` 扩展 / No-OOB / 旧格式兼容）。
 - 控制器回环集成测试位于核心库仓库 `gb-t-46456-core-swift` 的 `Tests/GBInspectorKitTests/GBInspectorClientTests.swift`，修改控制器交互相关行为时需到核心库运行 `swift test`：
   - `testFullControllerFlowWithLoopbackServer`：完整流程（同步、产品信息、静态关联、会话、模型查询、属性读写、定时写、方法调用、心跳、ACL 查询/删除、日志断言）。
   - `testEventReportDeliveryAndDoorSensorRead`：门窗传感器模板、事件上报、加密产品信息、关闭会话。
