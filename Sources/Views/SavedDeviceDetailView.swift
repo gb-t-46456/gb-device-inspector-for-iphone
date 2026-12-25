@@ -92,9 +92,13 @@ struct SavedDeviceDetailView: View {
             }
 
             FlowLayout(spacing: 6) {
-                Pill(text: device.categoryID, color: Palette.info)
+                if let categoryID = device.categoryID {
+                    Pill(text: categoryID, color: Palette.info)
+                }
                 Pill(text: device.passcodeSource.localizedTitle, color: .secondary)
-                Pill(text: String(format: "Cap 0x%04X", device.capability), color: Palette.info)
+                if let capability = device.capability {
+                    Pill(text: String(format: "Cap 0x%04X", capability), color: Palette.info)
+                }
                 if device.hasSavedLTK {
                     Pill(text: L("LTK saved", "已保存 LTK", "已儲存 LTK"), color: Palette.success)
                 }
@@ -159,15 +163,25 @@ struct SavedDeviceDetailView: View {
             LabeledRow(title: L("Host", "主机", "主機"), value: device.host, mono: true)
             LabeledRow(title: L("UDP port", "UDP 端口", "UDP 連接埠"), value: "\(device.port)", mono: true)
             LabeledRow(title: L("Device DID", "设备 DID", "裝置 DID"), value: device.didHex, mono: true)
-            LabeledRow(title: "CategoryID", value: device.categoryID, mono: true)
-            LabeledRow(title: "CategoryCode", value: device.categoryCodeHex, mono: true)
-            LabeledRow(title: "ModelID", value: device.modelIDHex, mono: true)
-            LabeledRow(
-                title: L("Capability", "能力位掩码", "能力位元遮罩"),
-                value: String(format: "0x%04X", device.capability),
-                mono: true
-            )
-            LabeledRow(title: "ProductInfoQueryID", value: device.productInfoQueryID, mono: true)
+            if let categoryID = device.categoryID {
+                LabeledRow(title: "CategoryID", value: categoryID, mono: true)
+            }
+            if let categoryCodeHex = device.categoryCodeHex {
+                LabeledRow(title: "CategoryCode", value: categoryCodeHex, mono: true)
+            }
+            if let modelIDHex = device.modelIDHex {
+                LabeledRow(title: "ModelID", value: modelIDHex, mono: true)
+            }
+            if let capability = device.capability {
+                LabeledRow(
+                    title: L("Capability", "能力位掩码", "能力位元遮罩"),
+                    value: String(format: "0x%04X", capability),
+                    mono: true
+                )
+            }
+            if let productInfoQueryID = device.productInfoQueryID {
+                LabeledRow(title: "ProductInfoQueryID", value: productInfoQueryID, mono: true)
+            }
             if let typeURN = device.typeURN, !typeURN.isEmpty {
                 LabeledRow(title: L("Type URN", "类型 URN", "類型 URN"), value: typeURN, mono: true)
             }

@@ -13,7 +13,7 @@ settings:
 packages:
   GBDeviceCore:
     url: https://github.com/openxiot/gb-t-46456-core-swift.git
-    from: 0.2.0
+    from: 0.3.0
 
 targets:
   GBDeviceInspector:

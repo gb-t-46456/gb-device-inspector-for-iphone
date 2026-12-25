@@ -239,6 +239,22 @@ final class InspectorStore: ObservableObject {
         persistSavedDevices()
     }
 
+    private func persistProductInfo(_ info: GBProductInfo) {
+        var index: Int?
+        if let id = activeSavedDeviceID {
+            index = savedDevices.firstIndex { $0.id == id }
+        }
+        if index == nil, let did = activeTarget?.deviceDIDHex ?? snapshot.deviceDIDHex {
+            index = savedDevices.firstIndex {
+                $0.didHex.caseInsensitiveCompare(did) == .orderedSame
+            }
+        }
+        guard let index else { return }
+        savedDevices[index].update(fromProductInfo: info)
+        savedDevices.sort { $0.lastSeenAt > $1.lastSeenAt }
+        persistSavedDevices()
+    }
+
     // MARK: Discovery
 
     private func upsertService(_ service: GBDiscoveredService) {
@@ -476,6 +492,7 @@ final class InspectorStore: ObservableObject {
                 self.busyLabel = L("Reading product info…", "正在读取产品信息…", "正在讀取產品資訊…")
                 if let info = try? await self.client.readProductInfo(encrypted: false) {
                     self.productInfo = info
+                    self.persistProductInfo(info)
                 }
                 guard generation == self.operationGeneration else { return }
 
@@ -651,6 +668,7 @@ final class InspectorStore: ObservableObject {
         run(label) {
             let info = try await self.client.readProductInfo(encrypted: encrypted)
             self.productInfo = info
+            self.persistProductInfo(info)
         }
     }
 

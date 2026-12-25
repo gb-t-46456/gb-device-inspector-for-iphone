@@ -506,15 +506,25 @@ private struct QRImportConfirmView: View {
             LabeledRow(title: L("Host", "主机", "主機"), value: qr.host, mono: true)
             LabeledRow(title: L("UDP port", "UDP 端口", "UDP 連接埠"), value: "\(qr.port)", mono: true)
             LabeledRow(title: L("Device DID", "设备 DID", "裝置 DID"), value: qr.did.hexString, mono: true)
-            LabeledRow(title: "CategoryID", value: qr.categoryID, mono: true)
-            LabeledRow(title: "CategoryCode", value: qr.categoryCode.hexString, mono: true)
-            LabeledRow(title: "ModelID", value: qr.modelID.hexString, mono: true)
-            LabeledRow(
-                title: L("Capability", "能力位掩码", "能力位元遮罩"),
-                value: String(format: "0x%04X", qr.capability),
-                mono: true
-            )
-            LabeledRow(title: "ProductInfoQueryID", value: qr.productInfoQueryID, mono: true)
+            if let categoryID = qr.categoryID {
+                LabeledRow(title: "CategoryID", value: categoryID, mono: true)
+            }
+            if let categoryCode = qr.categoryCode {
+                LabeledRow(title: "CategoryCode", value: categoryCode.hexString, mono: true)
+            }
+            if let modelID = qr.modelID {
+                LabeledRow(title: "ModelID", value: modelID.hexString, mono: true)
+            }
+            if let capability = qr.capability {
+                LabeledRow(
+                    title: L("Capability", "能力位掩码", "能力位元遮罩"),
+                    value: String(format: "0x%04X", capability),
+                    mono: true
+                )
+            }
+            if let productInfoQueryID = qr.productInfoQueryID {
+                LabeledRow(title: "ProductInfoQueryID", value: productInfoQueryID, mono: true)
+            }
             if let typeURN = qr.typeURN, !typeURN.isEmpty {
                 LabeledRow(title: L("Type URN", "类型 URN", "類型 URN"), value: typeURN, mono: true)
             }
@@ -572,6 +582,7 @@ private struct QRImportConfirmView: View {
 extension GBDeviceQRCode {
     var displayName: String {
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? "\(categoryID) Device" : trimmed
+        if !trimmed.isEmpty { return trimmed }
+        return "GB Device \(did.hexString.suffix(4).uppercased())"
     }
 }
