@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/openxiot/gb-t-46456-core-swift.git",
       "state" : {
-        "revision" : "1cd5d26ae788b2aa61138215711c1923e00565c0",
-        "version" : "0.3.0"
+        "revision" : "e4829bc37207206be717ccfcda5906e1b5770f0f",
+        "version" : "0.4.0"
       }
     }
   ],

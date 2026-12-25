@@ -4,7 +4,7 @@ import GBInspectorKit
 
 /// A device added to the iPhone inspector from a pairing QR code.
 ///
-/// The v2 QR payload carries only the LAN host, UDP port, DID, pairing
+/// The current QR payload carries only the LAN host, UDP port, DID, pairing
 /// passcode settings and an optional name. Model / category / product-info
 /// metadata are filled in from plaintext product info after connecting.
 struct SavedDevice: Codable, Identifiable, Hashable {
