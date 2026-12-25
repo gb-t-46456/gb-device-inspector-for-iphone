@@ -1,0 +1,76 @@
+name: GBDeviceInspector
+options:
+  bundleIdPrefix: cc.openxiot
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+
+packages:
+  GBDeviceCore:
+    url: https://github.com/openxiot/gb-t-46456-core-swift.git
+    from: 0.2.0
+
+targets:
+  GBDeviceInspector:
+    type: application
+    platform: iOS
+    productName: "GB Device Inspector"
+    sources:
+      - path: Sources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: GB Device Inspector
+        CFBundleName: GB Device Inspector
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        "UISupportedInterfaceOrientations~ipad":
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSHumanReadableCopyright: "Copyright © 2026 openxiot."
+        NSCameraUsageDescription: The GB device inspector uses the camera to scan the pairing QR code shown by GB smart-home devices when adding a device.
+        NSLocalNetworkUsageDescription: The GB device inspector browses and controls GB smart-home devices on the local network using mDNS and UDP.
+        NSBonjourServices:
+          - "_ISp._udp"
+          - "_ISo._udp"
+    settings:
+      base:
+        PRODUCT_NAME: "GB Device Inspector"
+        PRODUCT_BUNDLE_IDENTIFIER: cc.openxiot.GBDeviceInspector.iPhone
+        DEVELOPMENT_TEAM: NMCHU8424H
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1,2"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+    dependencies:
+      - package: GBDeviceCore
+        product: GBDeviceCoreKit
+      - package: GBDeviceCore
+        product: GBInspectorKit
+
+schemes:
+  GBDeviceInspector:
+    build:
+      targets:
+        GBDeviceInspector: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release

@@ -1,0 +1,15 @@
+{
+  "originHash" : "a5a6a1d1ccdb0642cd06e5e15fe083f5db8fc9db335cd3b63909a072877872a7",
+  "pins" : [
+    {
+      "identity" : "gb-t-46456-core-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/openxiot/gb-t-46456-core-swift.git",
+      "state" : {
+        "revision" : "0597bdf24ce4f6fe3d0cea70bf0d3a955143c7d3",
+        "version" : "0.2.0"
+      }
+    }
+  ],
+  "version" : 3
+}

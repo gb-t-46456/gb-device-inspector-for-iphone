@@ -1,0 +1,13 @@
+# Xcode
+xcuserdata/
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# SwiftPM / Xcode local state
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+*.xcuserstate
