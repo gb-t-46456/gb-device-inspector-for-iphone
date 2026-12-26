@@ -79,10 +79,11 @@ private struct ActiveTargetHeader: View {
                     Text(target.title)
                         .font(.system(size: 18, weight: .bold))
                         .lineLimit(1)
-                    Text("\(target.host):\(target.port) · \(target.isAssociatedService ? "_ISo._udp" : "_ISp._udp")")
+                    Text(endpointText)
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .truncationMode(.middle)
                     if let did = store.snapshot.deviceDIDHex ?? target.deviceDIDHex {
                         Text("DID \(did)")
                             .font(.system(size: 10.5, design: .monospaced))
@@ -110,7 +111,7 @@ private struct ActiveTargetHeader: View {
                         Button(role: .destructive) {
                             store.disconnect()
                         } label: {
-                            Label(L("Disconnect", "断开连接", "中斷連線"), systemImage: "wifi.slash")
+                            Label(L("Disconnect", "断开连接", "中斷連線"), systemImage: "xmark.circle")
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
@@ -119,7 +120,7 @@ private struct ActiveTargetHeader: View {
                     .accessibilityLabel(L("Connection Actions", "连接操作", "連線操作"))
                 } else if !store.isBusy {
                     Button(L("Connect", "连接", "連線")) {
-                        store.connect(target)
+                        store.connectTarget(target)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
@@ -128,6 +129,15 @@ private struct ActiveTargetHeader: View {
 
             FlowLayout(spacing: 6) {
                 Pill(text: store.snapshot.state.localizedTitle, color: store.snapshot.state.color)
+                if store.snapshot.transportKind == .ble || target.isBLE {
+                    Pill(text: "BLE", color: Palette.info)
+                    if let attMTU = store.snapshot.attMTU {
+                        Pill(text: "MTU \(attMTU)", color: .secondary)
+                    }
+                    if let mss = store.snapshot.mss {
+                        Pill(text: "MSS \(mss)", color: .secondary)
+                    }
+                }
                 if store.snapshot.transportStats?.isSynced == true {
                     Pill(text: L("Transport synced", "传输已同步", "傳輸已同步"), color: Palette.info)
                 }
@@ -154,6 +164,14 @@ private struct ActiveTargetHeader: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .background(Palette.card)
+    }
+
+    private var endpointText: String {
+        if target.isBLE || store.snapshot.transportKind == .ble {
+            let identifier = store.snapshot.bleIdentifier ?? target.bleIdentifier ?? "—"
+            return "BLE · \(identifier)"
+        }
+        return "\(target.host):\(target.port) · \(target.isAssociatedService ? "_ISo._udp" : "_ISp._udp")"
     }
 }
 

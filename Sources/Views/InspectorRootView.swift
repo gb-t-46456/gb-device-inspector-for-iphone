@@ -3,6 +3,7 @@ import SwiftUI
 
 enum InspectorRoute: Hashable {
     case saved(UUID)
+    case ble(String)
     case service(String)
     case manual
 }
@@ -88,6 +89,8 @@ struct InspectorRootView: View {
         switch route {
         case .saved(let id):
             SavedDeviceDetailView(deviceID: id)
+        case .ble(let id):
+            BLEDeviceDetailView(deviceID: id)
         case .service(let id):
             DiscoveredDeviceDetailView(serviceID: id)
         case .manual:
@@ -136,13 +139,15 @@ struct InspectorRootView: View {
                     Text("GB / IISH")
                         .font(.system(size: 22, weight: .bold, design: .rounded))
                         .foregroundStyle(.primary)
-                    Text(L("LAN Device Inspector", "局域网设备调试端", "區域網路裝置偵錯端"))
+                    Text(L("LAN & BLE Device Inspector", "局域网与 BLE 设备调试端", "區域網路與 BLE 裝置偵錯端"))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
                 .textCase(nil)
                 .padding(.bottom, 4)
             }
+
+            bleSection
 
             Section {
                 discoveryContent
@@ -257,6 +262,143 @@ struct InspectorRootView: View {
         }
     }
 
+    private var bleSection: some View {
+        let scanRequested = store.bleScanning || store.ble.isScanRequested
+        return Section {
+            bleDiscoveryContent
+        } header: {
+            HStack {
+                Text(L("BLE PROVISIONING", "BLE 配网", "BLE 配網"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(store.bleDevices.count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+                Button {
+                    store.toggleBLEScan()
+                } label: {
+                    Image(systemName: scanRequested ? "stop.circle" : "play.circle")
+                        .font(.body)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(scanRequested
+                    ? L("Stop BLE scan", "停止 BLE 扫描", "停止 BLE 掃描")
+                    : L("Start BLE scan", "开始 BLE 扫描", "開始 BLE 掃描"))
+            }
+            .textCase(nil)
+        } footer: {
+            Text(L(
+                "BLE devices advertise service data for 0xFFF0. Select a device to pair over BLE (GATT 0xFFF0, notify 0xFFF1, write 0xFFF2) and configure Wi-Fi in the connected overview.",
+                "BLE 设备广播 0xFFF0 服务数据。选择设备后可通过 BLE（GATT 0xFFF0，通知 0xFFF1，写 0xFFF2）配对，并在连接后的概览页配置 Wi-Fi。",
+                "BLE 裝置廣播 0xFFF0 服務資料。選擇裝置後可透過 BLE（GATT 0xFFF0，通知 0xFFF1，寫 0xFFF2）配對，並在連線後的概覽頁設定 Wi-Fi。"
+            ))
+            .font(.caption2)
+            .foregroundStyle(.tertiary)
+            .textCase(nil)
+        }
+    }
+
+    @ViewBuilder
+    private var bleDiscoveryContent: some View {
+        if store.bleAvailability != .poweredOn {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(store.bleAvailability.localizedTitle)
+                    .font(.subheadline.weight(.semibold))
+                Text(bleAvailabilityHint)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(L("Retry BLE Scan", "重试 BLE 扫描", "重試 BLE 掃描")) {
+                    store.startBLEScan()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(.vertical, 4)
+        } else if store.bleDevices.isEmpty {
+            if store.bleScanning || store.ble.isScanRequested {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("Scanning for BLE devices…", "正在扫描 BLE 设备…", "正在掃描 BLE 裝置…"))
+                            .font(.subheadline.weight(.medium))
+                        Text("0xFFF0 · GATT 0xFFF0 / 0xFFF1 / 0xFFF2")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L("BLE scan is stopped", "BLE 扫描已停止", "BLE 掃描已停止"))
+                        .font(.subheadline.weight(.semibold))
+                    Text(L(
+                        "Start scanning to discover GB devices advertising the 0xFFF0 BLE provisioning service data.",
+                        "开始扫描以发现广播 0xFFF0 BLE 配网服务数据的国标设备。",
+                        "開始掃描以發現廣播 0xFFF0 BLE 配網服務資料的國標裝置。"
+                    ))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    Button(L("Start BLE Scan", "开始 BLE 扫描", "開始 BLE 掃描")) {
+                        store.startBLEScan()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .padding(.vertical, 4)
+            }
+        } else {
+            ForEach(store.bleDevices) { device in
+                NavigationLink(value: InspectorRoute.ble(device.id)) {
+                    BLEDeviceRow(
+                        device: device,
+                        isActive: store.activeBLEDeviceID == device.id
+                            && store.activeTarget?.isBLE == true
+                    )
+                }
+            }
+        }
+    }
+
+    private var bleAvailabilityHint: String {
+        switch store.bleAvailability {
+        case .unknown:
+            return L(
+                "Waiting for Bluetooth state. The system may ask for Bluetooth permission the first time you scan.",
+                "正在等待蓝牙状态。首次扫描时系统可能会请求蓝牙权限。",
+                "正在等待藍牙狀態。首次掃描時系統可能會請求藍牙權限。"
+            )
+        case .poweredOff:
+            return L(
+                "Turn on Bluetooth in Settings or Control Center, then retry the BLE scan.",
+                "请在“设置”或控制中心中开启蓝牙，然后重试 BLE 扫描。",
+                "請在「設定」或控制中心中開啟藍牙，然後重試 BLE 掃描。"
+            )
+        case .unauthorized:
+            return L(
+                "Allow Bluetooth access for GB Device Inspector in Settings → Privacy & Security → Bluetooth, then retry.",
+                "请在“设置 → 隐私与安全性 → 蓝牙”中允许“GB Device Inspector”访问蓝牙，然后重试。",
+                "請在「設定 → 隱私權與安全性 → 藍牙」中允許「GB Device Inspector」存取藍牙，然後重試。"
+            )
+        case .unsupported:
+            return L(
+                "This device does not support Bluetooth Low Energy.",
+                "此设备不支持低功耗蓝牙（BLE）。",
+                "此裝置不支援低功耗藍牙（BLE）。"
+            )
+        case .resetting:
+            return L(
+                "Bluetooth is resetting. Wait a moment and retry the BLE scan.",
+                "蓝牙正在重置，请稍后重试 BLE 扫描。",
+                "藍牙正在重置，請稍後重試 BLE 掃描。"
+            )
+        case .poweredOn:
+            return ""
+        }
+    }
+
     private var scanBar: some View {
         VStack(spacing: 0) {
             Divider()
@@ -287,10 +429,12 @@ private struct SavedDeviceRow: View {
         HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill((device.hasSavedLTK ? Palette.success : Palette.accent).opacity(0.15))
-                Image(systemName: device.hasSavedLTK ? "lock.shield" : "qrcode")
+                    .fill((device.hasSavedLTK ? Palette.success : (device.isBLE ? Palette.info : Palette.accent)).opacity(0.15))
+                Image(systemName: device.hasSavedLTK
+                    ? "lock.shield"
+                    : (device.isBLE ? "dot.radiowaves.left.and.right" : "qrcode"))
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(device.hasSavedLTK ? Palette.success : Palette.accent)
+                    .foregroundStyle(device.hasSavedLTK ? Palette.success : (device.isBLE ? Palette.info : Palette.accent))
             }
             .frame(width: 34, height: 34)
 
@@ -305,6 +449,9 @@ private struct SavedDeviceRow: View {
                             color: Palette.success
                         )
                     }
+                    if device.isBLE {
+                        Pill(text: "BLE", color: Palette.info)
+                    }
                     if device.hasSavedLTK {
                         Pill(
                             text: L("LTK saved", "已存 LTK", "已存 LTK"),
@@ -312,10 +459,11 @@ private struct SavedDeviceRow: View {
                         )
                     }
                 }
-                Text("\(device.host):\(device.port)")
+                Text(device.endpointText)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .truncationMode(.middle)
                 Text("DID \(device.didHex)")
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(.tertiary)

@@ -11,8 +11,9 @@ import GBInspectorKit
 final class InspectorStore: ObservableObject {
     let client: GBInspectorClient
     let browser: GBMDNSBrowser
+    let ble: BLEProvisioningManager
 
-    // MARK: Saved devices (added from QR)
+    // MARK: Saved devices (added from QR / BLE)
 
     @Published private(set) var savedDevices: [SavedDevice] = []
     @Published var activeSavedDeviceID: UUID?
@@ -30,6 +31,25 @@ final class InspectorStore: ObservableObject {
     @Published var manualHost = "127.0.0.1"
     @Published var manualPort = "41000"
     @Published var manualDID = ""
+
+    // MARK: BLE state
+
+    @Published private(set) var bleDevices: [BLEDiscoveredDevice] = []
+    @Published private(set) var bleAvailability: BLEProvisioningManager.Availability = .unknown
+    @Published private(set) var bleScanning = false
+    @Published private(set) var activeBLEDeviceID: String?
+    @Published var netConfigSSID = ""
+    @Published var netConfigPassword = ""
+    @Published var netConfigCountry = ""
+    @Published var netConfigBSSIDHex = ""
+    @Published var netConfigChannelText = ""
+    @Published var netConfigVendorDataHex = ""
+    @Published private(set) var isProvisioning = false
+    @Published private(set) var netConfigResponse: GBNetConfigResponse?
+    @Published private(set) var netConfigResult: GBNetConfigResult?
+    @Published private(set) var netConfigLANService: GBDiscoveredService?
+    @Published private(set) var provisioningDID: String?
+    @Published private(set) var lastProvisioningMessage: String?
 
     // MARK: Operation state
 
@@ -71,6 +91,8 @@ final class InspectorStore: ObservableObject {
     private var operationGeneration = 0
     private let maxLogEntries = 20_000
     private let savedDevicesKey = "io.openxiot.gb.iphone.devices.v1"
+    private var connectedBLEIdentifier: String?
+    private var preparedBLEDID: String?
 
     // MARK: Init
 
@@ -78,6 +100,7 @@ final class InspectorStore: ObservableObject {
         let logger = InspectorLogger(maxBuffered: 20_000)
         self.client = GBInspectorClient(logger: logger)
         self.browser = GBMDNSBrowser()
+        self.ble = BLEProvisioningManager(logger: logger)
         self.snapshot = client.snapshot()
         self.savedDevices = Self.loadSavedDevices(key: savedDevicesKey)
 
@@ -136,6 +159,31 @@ final class InspectorStore: ObservableObject {
         browser.onLog = { [weak self] entry in
             DispatchQueue.main.async {
                 self?.appendLog(entry)
+            }
+        }
+        ble.onDevicesChanged = { [weak self] devices, scanning in
+            DispatchQueue.main.async {
+                self?.bleDevices = devices
+                self?.bleScanning = scanning
+            }
+        }
+        ble.onAvailabilityChanged = { [weak self] availability in
+            DispatchQueue.main.async {
+                self?.bleAvailability = availability
+            }
+        }
+        ble.onFrame = { [weak self] data in
+            self?.client.handleBLEFrame(data)
+        }
+        ble.onATTMutated = { [weak self] attMTU, identifier in
+            DispatchQueue.main.async {
+                guard let self, self.connectedBLEIdentifier == identifier else { return }
+                self.client.updateBLEAttMTU(attMTU)
+            }
+        }
+        ble.onDisconnected = { [weak self] identifier, error in
+            DispatchQueue.main.async {
+                self?.handleBLEDisconnected(identifier: identifier, error: error)
             }
         }
 
@@ -202,6 +250,12 @@ final class InspectorStore: ObservableObject {
         savedDevices.first { $0.id == id }
     }
 
+    func savedDevice(matchingDID didHex: String) -> SavedDevice? {
+        let target = didHex.uppercased()
+        guard !target.isEmpty else { return nil }
+        return savedDevices.first { $0.didHex.caseInsensitiveCompare(target) == .orderedSame }
+    }
+
     func makeTarget(for device: SavedDevice) -> InspectorTarget {
         InspectorTarget(
             id: "saved|\(device.id.uuidString)",
@@ -209,7 +263,10 @@ final class InspectorStore: ObservableObject {
             host: device.host,
             port: device.port,
             deviceDIDHex: InspectorFormatters.validDIDHex(device.didHex) ?? device.didHex,
-            isAssociatedService: device.hasSavedLTK
+            isAssociatedService: device.hasSavedLTK,
+            transportKind: device.isBLE ? .ble : .udp,
+            bleIdentifier: device.bleIdentifier,
+            savedDeviceID: device.id
         )
     }
 
@@ -318,6 +375,10 @@ final class InspectorStore: ObservableObject {
         busyLabel = L("Connecting…", "正在连接…", "正在連線…")
         lastError = nil
         resetConnectionState()
+        ble.disconnect()
+        connectedBLEIdentifier = nil
+        activeBLEDeviceID = nil
+        isProvisioning = false
         selectedTarget = target
         activeTarget = target
         client.logger.log(
@@ -410,14 +471,22 @@ final class InspectorStore: ObservableObject {
     }
 
     func disconnect() {
+        let wasProvisioning = isProvisioning
         operationGeneration += 1
+        ble.disconnect()
+        connectedBLEIdentifier = nil
+        activeBLEDeviceID = nil
         client.disconnect()
         activeTarget = nil
         activeSavedDeviceID = nil
         isBusy = false
         busyLabel = nil
+        isProvisioning = false
         lastError = nil
         sessionInfo = nil
+        if wasProvisioning {
+            clearProvisioningOutcome()
+        }
         client.logger.log(.info, .ui, "Disconnected by user")
         refreshSnapshot()
     }
@@ -449,9 +518,17 @@ final class InspectorStore: ObservableObject {
 
     /// Connects to a saved device, reads plaintext product info, then either
     /// establishes a session with the stored LTK or runs configuration
-    /// association with the QR passcode before establishing the session.
+    /// association with the passcode before establishing the session.
     func pairSavedDevice(id: UUID) {
         guard !isBusy, let device = savedDevice(id: id) else { return }
+        if device.isBLE {
+            beginBLEPair(device: device)
+        } else {
+            beginUDPPair(device: device)
+        }
+    }
+
+    private func beginUDPPair(device: SavedDevice) {
         let target = makeTarget(for: device)
         operationGeneration += 1
         let generation = operationGeneration
@@ -459,8 +536,12 @@ final class InspectorStore: ObservableObject {
         busyLabel = L("Connecting…", "正在连接…", "正在連線…")
         lastError = nil
         resetConnectionState()
+        ble.disconnect()
+        connectedBLEIdentifier = nil
+        activeBLEDeviceID = nil
+        isProvisioning = false
         client.disconnect()
-        activeSavedDeviceID = id
+        activeSavedDeviceID = device.id
         selectedTarget = target
         activeTarget = target
         applySavedCredentials(device)
@@ -488,7 +569,6 @@ final class InspectorStore: ObservableObject {
                 guard generation == self.operationGeneration else { return }
                 self.refreshSnapshot()
 
-                var usedSavedSession = false
                 self.busyLabel = L("Reading product info…", "正在读取产品信息…", "正在讀取產品資訊…")
                 if let info = try? await self.client.readProductInfo(encrypted: false) {
                     self.productInfo = info
@@ -496,41 +576,10 @@ final class InspectorStore: ObservableObject {
                 }
                 guard generation == self.operationGeneration else { return }
 
-                if let ltk = InspectorFormatters.parseHex(device.savedLTKHex ?? ""), ltk.count == 16 {
-                    let ltkID: Data
-                    if let savedID = InspectorFormatters.parseHex(device.savedLTKIDHex ?? ""), savedID.count == 4 {
-                        ltkID = savedID
-                    } else {
-                        ltkID = Data(GBCrypto.sha256(ltk).prefix(4))
-                    }
-                    self.busyLabel = L("Establishing session…", "正在建立安全会话…", "正在建立安全會話…")
-                    do {
-                        let info = try await self.client.establishSession(ltk: ltk, ltkID: ltkID)
-                        guard generation == self.operationGeneration else { return }
-                        self.sessionInfo = info
-                        self.persistCredentials(ltk: ltk, ltkID: ltkID)
-                        self.lastBusinessMessage = L(
-                            "Secure session established with the saved LTK.",
-                            "已使用已保存的 LTK 建立安全会话。",
-                            "已使用已儲存的 LTK 建立安全會話。"
-                        )
-                        usedSavedSession = true
-                    } catch {
-                        // The device may have been factory reset or removed this
-                        // controller from its ACL; fall back to a fresh association
-                        // using the QR passcode.
-                        guard generation == self.operationGeneration else { return }
-                        self.client.logger.log(
-                            .warning,
-                            .ui,
-                            "Saved LTK session failed, trying association",
-                            error.localizedDescription
-                        )
-                        try await self.associateAndEstablishSession(for: device, generation: generation)
-                    }
-                } else {
-                    try await self.associateAndEstablishSession(for: device, generation: generation)
-                }
+                let usedSavedSession = try await self.establishSavedSessionOrAssociate(
+                    for: device,
+                    generation: generation
+                )
                 guard generation == self.operationGeneration else { return }
                 self.refreshSnapshot()
                 if !usedSavedSession {
@@ -548,6 +597,151 @@ final class InspectorStore: ObservableObject {
                 self.client.logger.log(.error, .ui, "Add/connect failed", error.localizedDescription)
                 self.refreshSnapshot()
             }
+        }
+    }
+
+    private func beginBLEPair(device: SavedDevice, identifier overrideIdentifier: String? = nil) {
+        let identifier = overrideIdentifier ?? device.bleIdentifier ?? ""
+        guard !identifier.isEmpty else {
+            fail(L(
+                "This saved device has no BLE identifier. Scan the device over BLE and connect again.",
+                "该已保存设备缺少 BLE 标识，请在 BLE 扫描中重新连接。",
+                "該已儲存裝置缺少 BLE 識別，請在 BLE 掃描中重新連線。"
+            ))
+            return
+        }
+        let target = makeTarget(for: device)
+        operationGeneration += 1
+        let generation = operationGeneration
+        isBusy = true
+        busyLabel = L("Connecting over BLE…", "正在通过 BLE 连接…", "正在透過 BLE 連線…")
+        lastError = nil
+        resetConnectionState()
+        ble.disconnect()
+        connectedBLEIdentifier = nil
+        activeBLEDeviceID = identifier
+        isProvisioning = false
+        client.disconnect()
+        activeSavedDeviceID = device.id
+        selectedTarget = target
+        activeTarget = target
+        applySavedCredentials(device)
+        client.logger.log(
+            .info,
+            .ui,
+            device.hasSavedLTK ? "Connecting over BLE with saved LTK" : "Adding device over BLE",
+            "\(device.name) ble=\(identifier) did=\(device.didHex) source=\(device.passcodeSource)"
+        )
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if generation == self.operationGeneration {
+                    self.isBusy = false
+                    self.busyLabel = nil
+                    self.refreshSnapshot()
+                }
+            }
+            do {
+                let attMTU = try await self.ble.connect(identifier: identifier, timeout: 15)
+                guard generation == self.operationGeneration else {
+                    self.ble.disconnect()
+                    return
+                }
+                self.connectedBLEIdentifier = identifier
+                self.activeBLEDeviceID = identifier
+                self.client.logger.log(
+                    .info,
+                    .transport,
+                    "BLE GATT ready",
+                    "identifier=\(identifier) attMTU=\(attMTU) mss=\(GBStackConstants.bleMSS(forAttMTU: attMTU))"
+                )
+                let manager = self.ble
+                try await self.client.connectBLE(
+                    identifier: identifier,
+                    attMTU: attMTU,
+                    deviceDIDHex: device.didHex,
+                    send: { data in manager.sendFrame(data) }
+                )
+                guard generation == self.operationGeneration else { return }
+                self.refreshSnapshot()
+
+                self.busyLabel = L("Reading product info…", "正在读取产品信息…", "正在讀取產品資訊…")
+                if let info = try? await self.client.readProductInfo(encrypted: false) {
+                    guard generation == self.operationGeneration else { return }
+                    self.productInfo = info
+                    self.persistProductInfo(info)
+                }
+                guard generation == self.operationGeneration else { return }
+
+                let usedSavedSession = try await self.establishSavedSessionOrAssociate(
+                    for: device,
+                    generation: generation
+                )
+                guard generation == self.operationGeneration else { return }
+                self.refreshSnapshot()
+                if !usedSavedSession {
+                    self.lastBusinessMessage = L(
+                        "Device connected over BLE, associated and secure session established.",
+                        "已通过 BLE 连接设备、完成配置关联并建立安全会话。",
+                        "已透過 BLE 連線裝置、完成設定關聯並建立安全會話。"
+                    )
+                }
+            } catch {
+                guard generation == self.operationGeneration else { return }
+                self.lastError = error.localizedDescription
+                self.ble.disconnect()
+                self.client.disconnect()
+                self.connectedBLEIdentifier = nil
+                self.activeBLEDeviceID = nil
+                self.activeTarget = nil
+                self.activeSavedDeviceID = nil
+                self.sessionInfo = nil
+                self.client.logger.log(.error, .ui, "BLE add/connect failed", error.localizedDescription)
+                self.refreshSnapshot()
+            }
+        }
+    }
+
+    /// Tries the stored LTK first; on failure falls back to a fresh
+    /// association with the saved passcode. Returns true when the stored LTK
+    /// was used successfully.
+    private func establishSavedSessionOrAssociate(for device: SavedDevice, generation: Int) async throws -> Bool {
+        guard let ltk = InspectorFormatters.parseHex(device.savedLTKHex ?? ""), ltk.count == 16 else {
+            try await associateAndEstablishSession(for: device, generation: generation)
+            return false
+        }
+        let ltkID: Data
+        if let savedID = InspectorFormatters.parseHex(device.savedLTKIDHex ?? ""), savedID.count == 4 {
+            ltkID = savedID
+        } else {
+            ltkID = Data(GBCrypto.sha256(ltk).prefix(4))
+        }
+        busyLabel = L("Establishing session…", "正在建立安全会话…", "正在建立安全會話…")
+        do {
+            let info = try await client.establishSession(ltk: ltk, ltkID: ltkID)
+            if generation == operationGeneration {
+                sessionInfo = info
+                persistCredentials(ltk: ltk, ltkID: ltkID)
+                lastBusinessMessage = L(
+                    "Secure session established with the saved LTK.",
+                    "已使用已保存的 LTK 建立安全会话。",
+                    "已使用已儲存的 LTK 建立安全會話。"
+                )
+            }
+            return true
+        } catch {
+            // The device may have been factory reset or removed this
+            // controller from its ACL; fall back to a fresh association
+            // using the saved passcode.
+            guard generation == operationGeneration else { return false }
+            client.logger.log(
+                .warning,
+                .ui,
+                "Saved LTK session failed, trying association",
+                error.localizedDescription
+            )
+            try await associateAndEstablishSession(for: device, generation: generation)
+            return false
         }
     }
 
@@ -576,6 +770,562 @@ final class InspectorStore: ObservableObject {
         guard generation == operationGeneration else { return }
         sessionInfo = info
         refreshSnapshot()
+    }
+
+    // MARK: BLE discovery / provisioning
+
+    func startBLEScan() {
+        ble.startScan()
+    }
+
+    func stopBLEScan() {
+        ble.stopScan()
+    }
+
+    func toggleBLEScan() {
+        if ble.isScanRequested || bleScanning {
+            ble.stopScan()
+        } else {
+            ble.startScan()
+        }
+    }
+
+    func bleDevice(id: String) -> BLEDiscoveredDevice? {
+        bleDevices.first { $0.id == id }
+    }
+
+    /// Prefills the association form from a saved device with the same DID.
+    /// Called when a BLE device detail screen appears; resets per-DID form
+    /// state only when the selected DID changes.
+    func prepareForBLEDevice(_ device: BLEDiscoveredDevice) {
+        let did = device.didHex
+        guard preparedBLEDID != did else { return }
+        preparedBLEDID = did
+        if let saved = savedDevice(matchingDID: did) {
+            passcode = saved.passcode
+            passcodeSource = saved.passcodeSource
+            manualLTKHex = saved.savedLTKHex ?? ""
+            manualLTKIDHex = saved.savedLTKIDHex ?? ""
+        } else {
+            passcode = ""
+            passcodeSource = .staticPasscode
+            manualLTKHex = ""
+            manualLTKIDHex = ""
+        }
+        netConfigSSID = ""
+        netConfigPassword = ""
+        netConfigCountry = ""
+        netConfigBSSIDHex = ""
+        netConfigChannelText = ""
+        netConfigVendorDataHex = ""
+        if provisioningDID?.caseInsensitiveCompare(did) != .orderedSame {
+            clearProvisioningOutcome()
+        }
+    }
+
+    /// Validates the BLE pairing form, upserts the saved BLE record and runs
+    /// the BLE connect/pair/session flow.
+    func connectBLEDevice(identifier: String) {
+        guard !isBusy else { return }
+        guard let device = bleDevice(id: identifier) else {
+            fail(L(
+                "This BLE device is no longer in the scan list. Scan again and retry.",
+                "该 BLE 设备已不在扫描列表中，请重新扫描后再试。",
+                "該 BLE 裝置已不在掃描清單中，請重新掃描後再試。"
+            ))
+            return
+        }
+        let existing = savedDevice(matchingDID: device.didHex)
+        let hasSavedLTK = existing?.hasSavedLTK == true
+        let trimmedPasscode = passcode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if passcodeSource != .noOOB && trimmedPasscode.isEmpty && !hasSavedLTK {
+            fail(L(
+                "Enter the device passcode (or choose No OOB / use a saved LTK) before connecting over BLE.",
+                "通过 BLE 连接前请输入设备口令（或选择 No OOB / 使用已保存的 LTK）。",
+                "透過 BLE 連線前請輸入裝置通行碼（或選擇 No OOB / 使用已儲存的 LTK）。"
+            ))
+            return
+        }
+        let savedID = upsertBLESavedDevice(device: device, passcode: passcode, passcodeSource: passcodeSource)
+        guard let saved = savedDevice(id: savedID) else { return }
+        beginBLEPair(device: saved, identifier: device.id)
+    }
+
+    @discardableResult
+    private func upsertBLESavedDevice(
+        device: BLEDiscoveredDevice,
+        passcode: String,
+        passcodeSource: GBPasscodeSource
+    ) -> UUID {
+        let trimmedPasscode = passcode.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let index = savedDevices.firstIndex(where: {
+            $0.didHex.caseInsensitiveCompare(device.didHex) == .orderedSame
+        }) {
+            savedDevices[index].update(
+                fromBLEAdvertisement: device.advertisement,
+                identifier: device.id,
+                name: device.displayName
+            )
+            if !trimmedPasscode.isEmpty || passcodeSource == .noOOB {
+                savedDevices[index].passcode = passcode
+                savedDevices[index].passcodeSourceRaw = passcodeSource.rawValue
+            }
+            let id = savedDevices[index].id
+            savedDevices.sort { $0.lastSeenAt > $1.lastSeenAt }
+            persistSavedDevices()
+            return id
+        }
+        let record = SavedDevice(
+            bleAdvertisement: device.advertisement,
+            identifier: device.id,
+            name: device.displayName,
+            passcode: passcode,
+            passcodeSource: passcodeSource
+        )
+        savedDevices.append(record)
+        savedDevices.sort { $0.lastSeenAt > $1.lastSeenAt }
+        persistSavedDevices()
+        return record.id
+    }
+
+    /// Reconnects from the connected-workspace header using the target's
+    /// original transport (UDP or BLE).
+    func connectTarget(_ target: InspectorTarget) {
+        guard !isBusy else { return }
+        if target.isBLE {
+            if let savedID = target.savedDeviceID, savedDevice(id: savedID) != nil {
+                pairSavedDevice(id: savedID)
+                return
+            }
+            if let did = target.deviceDIDHex, let saved = savedDevice(matchingDID: did) {
+                pairSavedDevice(id: saved.id)
+                return
+            }
+            if let identifier = target.bleIdentifier, bleDevice(id: identifier) != nil {
+                connectBLEDevice(identifier: identifier)
+                return
+            }
+            fail(L(
+                "No saved BLE device is available. Scan the device over BLE and connect again.",
+                "没有可用的已保存 BLE 设备，请重新扫描 BLE 设备并连接。",
+                "沒有可用的已儲存 BLE 裝置，請重新掃描 BLE 裝置並連線。"
+            ))
+            return
+        }
+        connect(target)
+    }
+
+    /// Sends NetConfigReq (0x4F) over the active BLE session. When the device
+    /// answers with StatusReport=1 it waits for the encrypted NetConfigResult
+    /// (0x51) for up to five minutes; when StatusReport=0 it disconnects BLE
+    /// and confirms the device on LAN through mDNS within five minutes.
+    func configureNetwork() {
+        guard !isBusy else { return }
+        guard snapshot.transportKind == .ble, ble.activeIdentifier != nil else {
+            fail(L(
+                "Wi-Fi NetConfig is only available on an active BLE connection.",
+                "Wi-Fi 配网仅在 BLE 连接下可用。",
+                "Wi-Fi 配網僅在 BLE 連線下可用。"
+            ))
+            return
+        }
+        guard snapshot.state == .sessionActive, sessionInfo != nil else {
+            fail(L(
+                "Establish a secure session before configuring Wi-Fi.",
+                "请先建立安全会话，再配置 Wi-Fi。",
+                "請先建立安全會話，再設定 Wi-Fi。"
+            ))
+            return
+        }
+
+        let ssidBytes = Data(netConfigSSID.utf8)
+        guard (1...32).contains(ssidBytes.count) else {
+            fail(L(
+                "SSID must be 1–32 UTF-8 bytes.",
+                "SSID 长度必须为 1–32 个 UTF-8 字节。",
+                "SSID 長度必須為 1–32 個 UTF-8 位元組。"
+            ))
+            return
+        }
+        let passwordBytes = Data(netConfigPassword.utf8)
+        guard (8...64).contains(passwordBytes.count) else {
+            fail(L(
+                "Wi-Fi password must be 8–64 UTF-8 bytes.",
+                "Wi-Fi 密码长度必须为 8–64 个 UTF-8 字节。",
+                "Wi-Fi 密碼長度必須為 8–64 個 UTF-8 位元組。"
+            ))
+            return
+        }
+        var country: String?
+        let countryText = netConfigCountry.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if !countryText.isEmpty {
+            let isUppercaseASCII = countryText.count == 2 && countryText.unicodeScalars.allSatisfy {
+                $0.value >= 0x41 && $0.value <= 0x5A
+            }
+            guard isUppercaseASCII else {
+                fail(L(
+                    "Country must be 2 uppercase ASCII letters (for example CN or US), or leave it empty.",
+                    "Country 必须为 2 位大写 ASCII 字母（如 CN、US），或留空。",
+                    "Country 必須為 2 位大寫 ASCII 字母（如 CN、US），或留空。"
+                ))
+                return
+            }
+            country = countryText
+        }
+        var bssid: Data?
+        let bssidText = netConfigBSSIDHex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !bssidText.isEmpty {
+            guard let parsed = InspectorFormatters.parseHex(bssidText), parsed.count == 6 else {
+                fail(L(
+                    "BSSID must be 12 hex characters (6 bytes), or leave it empty.",
+                    "BSSID 必须为 12 位十六进制字符（6 字节），或留空。",
+                    "BSSID 必須為 12 位十六進制字元（6 位元組），或留空。"
+                ))
+                return
+            }
+            bssid = parsed
+        }
+        var channel: UInt16?
+        let channelText = netConfigChannelText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !channelText.isEmpty {
+            guard let parsed = UInt16(channelText), parsed > 0 else {
+                fail(L(
+                    "Channel must be between 1 and 65535, or leave it empty.",
+                    "信道必须为 1 到 65535 之间的整数，或留空。",
+                    "通道必須為 1 到 65535 之間的整數，或留空。"
+                ))
+                return
+            }
+            channel = parsed
+        }
+        var vendorData: Data?
+        let vendorText = netConfigVendorDataHex.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !vendorText.isEmpty {
+            guard let parsed = InspectorFormatters.parseHex(vendorText), parsed.count <= 255 else {
+                fail(L(
+                    "Vendor data must be valid hex of at most 255 bytes, or leave it empty.",
+                    "厂商数据必须是有效十六进制且不超过 255 字节，或留空。",
+                    "廠商資料必須是有效十六進制且不超過 255 位元組，或留空。"
+                ))
+                return
+            }
+            vendorData = parsed
+        }
+
+        let request = GBNetConfigRequest(
+            ssid: ssidBytes,
+            password: passwordBytes,
+            country: country,
+            bssid: bssid,
+            channel: channel,
+            vendorData: vendorData
+        )
+        do {
+            _ = try request.encode()
+        } catch {
+            fail(L(
+                "Invalid NetConfig request: \(error.localizedDescription)",
+                "NetConfig 请求无效：\(error.localizedDescription)",
+                "NetConfig 請求無效：\(error.localizedDescription)"
+            ))
+            return
+        }
+
+        let didHex = (snapshot.deviceDIDHex ?? activeTarget?.deviceDIDHex ?? "").uppercased()
+        let generation = operationGeneration
+        clearProvisioningOutcome()
+        provisioningDID = didHex.isEmpty ? nil : didHex
+        lastError = nil
+        isBusy = true
+        isProvisioning = true
+        busyLabel = L("Sending Wi-Fi configuration…", "正在发送 Wi-Fi 配置…", "正在傳送 Wi-Fi 設定…")
+        client.logger.log(
+            .info,
+            .business,
+            "NetConfig provisioning started",
+            "ssid=\(request.ssidString) did=\(didHex) transport=BLE statusReportMode=auto"
+        )
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if generation == self.operationGeneration {
+                    self.isBusy = false
+                    self.busyLabel = nil
+                    self.isProvisioning = false
+                    self.refreshSnapshot()
+                }
+            }
+
+            let response: GBNetConfigResponse
+            do {
+                response = try await self.client.requestNetConfig(request)
+            } catch {
+                guard generation == self.operationGeneration else { return }
+                self.handleProvisioningFailure(error, didHex: didHex, deleteSavedLTK: false)
+                return
+            }
+            guard generation == self.operationGeneration else { return }
+            self.netConfigResponse = response
+            guard response.isSuccess else {
+                self.handleProvisioningFailure(
+                    InspectorError.netConfig(code: response.retCode),
+                    didHex: didHex,
+                    deleteSavedLTK: false
+                )
+                return
+            }
+
+            if response.statusReport {
+                self.busyLabel = L("Waiting for NetConfigResult…", "正在等待 NetConfigResult…", "正在等待 NetConfigResult…")
+                let result: GBNetConfigResult
+                do {
+                    result = try await self.client.waitForNetConfigResult()
+                } catch {
+                    guard generation == self.operationGeneration else { return }
+                    self.handleProvisioningFailure(error, didHex: didHex, deleteSavedLTK: true)
+                    return
+                }
+                guard generation == self.operationGeneration else { return }
+                self.netConfigResult = result
+                guard result.isSuccess else {
+                    self.handleProvisioningFailure(
+                        InspectorError.netConfig(code: result.statusCode),
+                        didHex: didHex,
+                        deleteSavedLTK: true
+                    )
+                    return
+                }
+                if let lan = self.currentLANService(didHex: didHex, requireResolved: true) {
+                    self.updateSavedDeviceLAN(lan, didHex: didHex, switchTransport: false)
+                }
+                let message = L(
+                    "Wi-Fi provisioning succeeded: \(request.ssidString).",
+                    "Wi-Fi 配网成功：\(request.ssidString)。",
+                    "Wi-Fi 配網成功：\(request.ssidString)。"
+                )
+                self.lastProvisioningMessage = message
+                self.lastBusinessMessage = message
+                self.client.logger.log(
+                    .info,
+                    .business,
+                    "NetConfig provisioning succeeded",
+                    "ssid=\(request.ssidString) statusReport=1 result=SUCCESS did=\(didHex)"
+                )
+                self.refreshSnapshot()
+                return
+            }
+
+            // StatusReport=0: the device joins Wi-Fi and stops BLE. Disconnect
+            // BLE and confirm the device on the LAN via mDNS within 5 minutes.
+            self.busyLabel = L(
+                "Switching to LAN and waiting for the device…",
+                "正在切换到局域网并等待设备上线…",
+                "正在切換到區域網路並等待裝置上線…"
+            )
+            self.client.logger.log(
+                .info,
+                .business,
+                "NetConfig StatusReport=0",
+                "did=\(didHex) action=disconnectBLE+waitLAN timeout=\(Int(GBStackConstants.netConfigResultTimeout))s"
+            )
+            self.teardownBLEConnection(preserveOutcome: true)
+            do {
+                let service = try await self.waitForLANService(
+                    didHex: didHex,
+                    timeout: GBStackConstants.netConfigResultTimeout,
+                    generation: generation
+                )
+                guard generation == self.operationGeneration else { return }
+                self.netConfigLANService = service
+                let host = service.preferredHost ?? "—"
+                let port = service.port.map(String.init) ?? "—"
+                self.updateSavedDeviceLAN(service, didHex: didHex, switchTransport: true)
+                let message = L(
+                    "Wi-Fi provisioning succeeded; device found on LAN at \(host):\(port).",
+                    "Wi-Fi 配网成功，已在局域网发现设备：\(host):\(port)。",
+                    "Wi-Fi 配網成功，已在區域網路發現裝置：\(host):\(port)。"
+                )
+                self.lastProvisioningMessage = message
+                self.lastBusinessMessage = message
+                self.client.logger.log(
+                    .info,
+                    .business,
+                    "LAN confirmation succeeded",
+                    "did=\(didHex) host=\(host) port=\(port) service=\(service.serviceType)"
+                )
+                self.refreshSnapshot()
+            } catch {
+                guard generation == self.operationGeneration else { return }
+                self.handleProvisioningFailure(error, didHex: didHex, deleteSavedLTK: true)
+            }
+        }
+    }
+
+    /// Cancels an in-flight Wi-Fi provisioning flow and tears down its BLE
+    /// connection. Also clears the last outcome.
+    func cancelProvisioning() {
+        guard isProvisioning else { return }
+        operationGeneration += 1
+        ble.disconnect()
+        connectedBLEIdentifier = nil
+        activeBLEDeviceID = nil
+        client.disconnect()
+        activeTarget = nil
+        activeSavedDeviceID = nil
+        sessionInfo = nil
+        isBusy = false
+        busyLabel = nil
+        isProvisioning = false
+        clearProvisioningOutcome()
+        lastError = nil
+        client.logger.log(.info, .ui, "Wi-Fi provisioning cancelled by user")
+        refreshSnapshot()
+    }
+
+    private func handleBLEDisconnected(identifier: String, error: String?) {
+        guard connectedBLEIdentifier == identifier else { return }
+        connectedBLEIdentifier = nil
+        activeBLEDeviceID = nil
+        client.logger.log(
+            .warning,
+            .transport,
+            "BLE peripheral disconnected",
+            "identifier=\(identifier) error=\(error ?? "-")"
+        )
+        client.disconnect()
+        sessionInfo = nil
+        if isProvisioning {
+            // Let the provisioning task observe the failed wait and clean up.
+            refreshSnapshot()
+            return
+        }
+        guard activeTarget?.isBLE == true else { return }
+        operationGeneration += 1
+        activeTarget = nil
+        activeSavedDeviceID = nil
+        isBusy = false
+        busyLabel = nil
+        lastError = L(
+            "BLE connection was lost.",
+            "BLE 连接已断开。",
+            "BLE 連線已中斷。"
+        )
+        refreshSnapshot()
+    }
+
+    private func teardownBLEConnection(preserveOutcome: Bool) {
+        ble.disconnect()
+        connectedBLEIdentifier = nil
+        activeBLEDeviceID = nil
+        client.disconnect()
+        activeTarget = nil
+        activeSavedDeviceID = nil
+        sessionInfo = nil
+        if !preserveOutcome {
+            clearProvisioningOutcome()
+        }
+        refreshSnapshot()
+    }
+
+    private func handleProvisioningFailure(_ error: Error, didHex: String, deleteSavedLTK: Bool) {
+        if deleteSavedLTK {
+            self.deleteSavedLTK(didHex: didHex)
+        }
+        let message: String
+        if let inspectorError = error as? InspectorError, inspectorError == .cancelled {
+            message = L(
+                "BLE connection was lost during Wi-Fi provisioning.",
+                "Wi-Fi 配网过程中 BLE 连接已断开。",
+                "Wi-Fi 配網過程中 BLE 連線已中斷。"
+            )
+        } else {
+            message = error.localizedDescription
+        }
+        lastProvisioningMessage = nil
+        lastError = message
+        if connectedBLEIdentifier == nil {
+            activeTarget = nil
+            activeSavedDeviceID = nil
+            activeBLEDeviceID = nil
+            sessionInfo = nil
+        }
+        client.logger.log(
+            .error,
+            .business,
+            "NetConfig provisioning failed",
+            "did=\(didHex) deletedSavedLTK=\(deleteSavedLTK) error=\(message)"
+        )
+        refreshSnapshot()
+    }
+
+    private func deleteSavedLTK(didHex: String) {
+        let target = didHex.uppercased()
+        guard !target.isEmpty else { return }
+        if let index = savedDevices.firstIndex(where: {
+            $0.didHex.caseInsensitiveCompare(target) == .orderedSame
+        }) {
+            savedDevices[index].savedLTKHex = nil
+            savedDevices[index].savedLTKIDHex = nil
+            persistSavedDevices()
+        }
+        manualLTKHex = ""
+        manualLTKIDHex = ""
+        association = nil
+        client.logger.log(.warning, .business, "Deleted LTK and LTK ID", "did=\(target)")
+    }
+
+    private func currentLANService(didHex: String, requireResolved: Bool) -> GBDiscoveredService? {
+        let target = didHex.uppercased()
+        guard !target.isEmpty else { return nil }
+        let matches = services.filter { service in
+            guard service.deviceIDHex.caseInsensitiveCompare(target) == .orderedSame else { return false }
+            if !requireResolved { return true }
+            return service.resolved && service.preferredHost != nil && (service.port ?? 0) > 0
+        }
+        return matches.first(where: { $0.serviceType.hasPrefix("_ISo") }) ?? matches.first
+    }
+
+    private func waitForLANService(didHex: String, timeout: TimeInterval, generation: Int) async throws -> GBDiscoveredService {
+        if !browserRunning {
+            startBrowser()
+        }
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            if generation != operationGeneration {
+                throw InspectorError.cancelled
+            }
+            if let service = currentLANService(didHex: didHex, requireResolved: true) {
+                return service
+            }
+            if Date() >= deadline {
+                throw InspectorError.timeout("LAN discovery for \(didHex)")
+            }
+            try await Task.sleep(nanoseconds: 500_000_000)
+        }
+    }
+
+    private func updateSavedDeviceLAN(_ service: GBDiscoveredService, didHex: String, switchTransport: Bool) {
+        guard let host = service.preferredHost, let port = service.port, port > 0 else { return }
+        let target = didHex.uppercased()
+        guard let index = savedDevices.firstIndex(where: {
+            $0.didHex.caseInsensitiveCompare(target) == .orderedSame
+        }) else { return }
+        savedDevices[index].host = host
+        savedDevices[index].port = port
+        if switchTransport {
+            savedDevices[index].transportKindRaw = SavedDevice.TransportKind.udp.rawValue
+            savedDevices[index].bleIdentifier = nil
+            savedDevices[index].bleName = nil
+        }
+        savedDevices[index].lastSeenAt = Date()
+        persistSavedDevices()
+        client.logger.log(
+            .info,
+            .business,
+            "Updated saved device LAN address",
+            "did=\(target) host=\(host) port=\(port) transport=\(savedDevices[index].transportKind.rawValue)"
+        )
     }
 
     // MARK: Logging
@@ -657,6 +1407,30 @@ final class InspectorStore: ObservableObject {
         lastBusinessMessage = nil
         actionResult = nil
         actionResultText = nil
+        clearProvisioningOutcome()
+    }
+
+    private func clearProvisioningOutcome() {
+        netConfigResponse = nil
+        netConfigResult = nil
+        netConfigLANService = nil
+        provisioningDID = nil
+        lastProvisioningMessage = nil
+    }
+
+    /// True when a NetConfig outcome exists, optionally restricted to a DID.
+    func hasProvisioningOutcome(matching didHex: String? = nil) -> Bool {
+        guard netConfigResponse != nil
+            || netConfigResult != nil
+            || netConfigLANService != nil
+            || lastProvisioningMessage != nil else {
+            return false
+        }
+        guard let didHex, !didHex.isEmpty,
+              let provisioningDID, !provisioningDID.isEmpty else {
+            return true
+        }
+        return provisioningDID.caseInsensitiveCompare(didHex) == .orderedSame
     }
 
     // MARK: Product info

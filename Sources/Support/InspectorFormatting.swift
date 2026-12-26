@@ -9,6 +9,11 @@ struct InspectorTarget: Equatable, Identifiable {
     var port: UInt16
     var deviceDIDHex: String?
     var isAssociatedService: Bool
+    var transportKind: InspectorTransportKind = .udp
+    var bleIdentifier: String?
+    var savedDeviceID: UUID?
+
+    var isBLE: Bool { transportKind == .ble }
 }
 
 enum InspectorFormatters {

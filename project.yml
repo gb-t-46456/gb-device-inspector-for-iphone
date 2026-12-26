@@ -12,7 +12,7 @@ settings:
 
 packages:
   GBDeviceCore:
-    url: https://github.com/openxiot/gb-t-46456-core-swift.git
+    url: https://github.com/gb-t-46456/gb-core-swift.git
     from: 0.6.0
 
 targets:
@@ -41,6 +41,7 @@ targets:
         NSHumanReadableCopyright: "Copyright © 2026 openxiot."
         NSCameraUsageDescription: The GB device inspector uses the camera to scan the pairing QR code shown by GB smart-home devices when adding a device.
         NSLocalNetworkUsageDescription: The GB device inspector browses and controls GB smart-home devices on the local network using mDNS and UDP.
+        NSBluetoothAlwaysUsageDescription: The GB device inspector uses Bluetooth to discover and provision GB smart-home devices over BLE.
         NSBonjourServices:
           - "_ISp._udp"
           - "_ISo._udp"

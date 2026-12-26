@@ -3,6 +3,8 @@ import GBInspectorKit
 import SwiftUI
 
 struct ConnectionOverviewView: View {
+    @EnvironmentObject private var store: InspectorStore
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -10,6 +12,9 @@ struct ConnectionOverviewView: View {
                 ProductInfoCard()
                 AssociationCard()
                 SessionCard()
+                if store.snapshot.transportKind == .ble {
+                    NetConfigCard()
+                }
             }
             .padding(16)
         }
@@ -29,7 +34,18 @@ private struct StatusCard: View {
                 .font(.system(size: 13, weight: .semibold))
             LabeledRow(title: L("State", "状态", "狀態"), value: snap.state.localizedTitle)
             LabeledRow(title: L("Peer", "对端", "對端"), value: snap.peer ?? "—", mono: true)
-            LabeledRow(title: L("Local UDP port", "本地 UDP 端口", "本機 UDP 連接埠"), value: snap.localPort.map(String.init) ?? "—", mono: true)
+            LabeledRow(
+                title: L("Transport", "传输方式", "傳輸方式"),
+                value: snap.transportKind == .ble ? "BLE" : "UDP",
+                mono: true
+            )
+            if snap.transportKind == .ble {
+                LabeledRow(title: L("BLE identifier", "BLE 标识", "BLE 識別"), value: snap.bleIdentifier ?? store.activeTarget?.bleIdentifier ?? "—", mono: true)
+                LabeledRow(title: "ATT MTU", value: snap.attMTU.map(String.init) ?? "—", mono: true)
+                LabeledRow(title: "MSS", value: snap.mss.map(String.init) ?? "—", mono: true)
+            } else {
+                LabeledRow(title: L("Local UDP port", "本地 UDP 端口", "本機 UDP 連接埠"), value: snap.localPort.map(String.init) ?? "—", mono: true)
+            }
             LabeledRow(title: L("Controller DID", "控制端 DID", "控制端 DID"), value: snap.controllerDIDHex, mono: true)
             LabeledRow(title: L("Device DID", "设备 DID", "裝置 DID"), value: snap.deviceDIDHex ?? "—", mono: true)
             Divider()
@@ -307,6 +323,13 @@ private struct SessionCard: View {
                     mono: true
                 )
                 LabeledRow(title: "LTK ID", value: session.ltkID.hexString, mono: true)
+                LabeledRow(
+                    title: L("MIC length", "MIC 长度", "MIC 長度"),
+                    value: session.micLength == GBSessionCodec.nonIPMICLength
+                        ? L("4 bytes (non-IP / BLE)", "4 字节（非 IP / BLE）", "4 位元組（非 IP / BLE）")
+                        : L("8 bytes (IP)", "8 字节（IP）", "8 位元組（IP）"),
+                    mono: true
+                )
                 LabeledRow(title: "UTC", value: InspectorFormatters.utc(session.utc), mono: true)
                 LabeledRow(
                     title: L("Established at", "建立时间", "建立時間"),

@@ -31,6 +31,18 @@ struct SavedDevice: Codable, Identifiable, Hashable {
     var savedLTKIDHex: String?
     var addedAt: Date
     var lastSeenAt: Date
+    /// Transport used to reach the device: `udp` (LAN) or `ble`.
+    /// Nil records written before BLE support are treated as `udp`.
+    var transportKindRaw: String?
+    /// CoreBluetooth peripheral identifier (UUID string) for BLE devices.
+    var bleIdentifier: String?
+    /// Last advertised local name seen over BLE.
+    var bleName: String?
+
+    enum TransportKind: String, Codable {
+        case udp
+        case ble
+    }
 
     init(qr: GBDeviceQRCode) {
         let didHex = qr.did.hexString.uppercased()
@@ -56,6 +68,66 @@ struct SavedDevice: Codable, Identifiable, Hashable {
         let now = Date()
         self.addedAt = now
         self.lastSeenAt = now
+        self.transportKindRaw = TransportKind.udp.rawValue
+        self.bleIdentifier = nil
+        self.bleName = nil
+    }
+
+    init(
+        bleAdvertisement advertisement: GBBLEAdvertisement,
+        identifier: String,
+        name: String?,
+        passcode: String,
+        passcodeSource: GBPasscodeSource,
+        now: Date = Date()
+    ) {
+        let didHex = advertisement.deviceID.hexString.uppercased()
+        let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        self.id = UUID()
+        self.name = trimmedName.isEmpty ? Self.defaultName(forDIDHex: didHex) : trimmedName
+        self.host = ""
+        self.port = 0
+        self.didHex = didHex
+        self.passcode = passcode
+        self.passcodeSourceRaw = passcodeSource.rawValue
+        self.capability = advertisement.capability
+        self.categoryID = advertisement.categoryID
+        self.categoryCodeHex = nil
+        self.modelIDHex = nil
+        self.productInfoQueryID = advertisement.productInfoQueryID
+        self.typeURN = nil
+        self.formatVersion = nil
+        self.vendorIDHex = Data(advertisement.deviceID.prefix(3)).hexString.uppercased()
+        self.brandID = advertisement.brandID
+        self.descriptionCodeHex = Data(advertisement.descriptionCode.utf8).hexString.uppercased()
+        self.savedLTKHex = nil
+        self.savedLTKIDHex = nil
+        self.addedAt = now
+        self.lastSeenAt = now
+        self.transportKindRaw = TransportKind.ble.rawValue
+        self.bleIdentifier = identifier
+        self.bleName = trimmedName.isEmpty ? nil : trimmedName
+    }
+
+    var transportKind: TransportKind {
+        guard let transportKindRaw, let kind = TransportKind(rawValue: transportKindRaw) else {
+            return .udp
+        }
+        return kind
+    }
+
+    var isBLE: Bool { transportKind == .ble }
+
+    var hasBLEIdentifier: Bool {
+        !(bleIdentifier ?? "").isEmpty
+    }
+
+    var endpointText: String {
+        if isBLE {
+            let identifier = bleIdentifier ?? ""
+            return identifier.isEmpty ? "BLE" : "BLE · \(identifier)"
+        }
+        return "\(host):\(port)"
     }
 
     var passcodeSource: GBPasscodeSource {
@@ -92,6 +164,40 @@ struct SavedDevice: Codable, Identifiable, Hashable {
         if let vendorID = qr.vendorID { vendorIDHex = vendorID.hexString.uppercased() }
         if let brandID = qr.brandID { self.brandID = brandID }
         if let descriptionCode = qr.descriptionCode { descriptionCodeHex = descriptionCode.hexString.uppercased() }
+        lastSeenAt = now
+    }
+
+    /// Refreshes BLE advertisement metadata while preserving the local ID,
+    /// saved name, credentials and any derived LTK. A different DID clears the
+    /// saved LTK because it belongs to another device.
+    mutating func update(
+        fromBLEAdvertisement advertisement: GBBLEAdvertisement,
+        identifier: String,
+        name: String?,
+        now: Date = Date()
+    ) {
+        let newDID = advertisement.deviceID.hexString.uppercased()
+        if newDID.caseInsensitiveCompare(didHex) != .orderedSame {
+            savedLTKHex = nil
+            savedLTKIDHex = nil
+            didHex = newDID
+        }
+        capability = advertisement.capability
+        categoryID = advertisement.categoryID
+        if !advertisement.brandID.isEmpty { brandID = advertisement.brandID }
+        descriptionCodeHex = Data(advertisement.descriptionCode.utf8).hexString.uppercased()
+        if let productInfoQueryID = advertisement.productInfoQueryID {
+            self.productInfoQueryID = productInfoQueryID
+        }
+        if vendorIDHex == nil {
+            vendorIDHex = Data(advertisement.deviceID.prefix(3)).hexString.uppercased()
+        }
+        transportKindRaw = TransportKind.ble.rawValue
+        bleIdentifier = identifier
+        if let name {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { bleName = trimmed }
+        }
         lastSeenAt = now
     }
 

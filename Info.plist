@@ -22,6 +22,8 @@
 	<string>1</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>The GB device inspector uses Bluetooth to discover and provision GB smart-home devices over BLE.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_ISp._udp</string>

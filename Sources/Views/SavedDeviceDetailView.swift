@@ -59,6 +59,9 @@ struct SavedDeviceDetailView: View {
             VStack(alignment: .leading, spacing: 14) {
                 headerCard(device)
                 qrInfoCard(device)
+                if store.hasProvisioningOutcome(matching: device.didHex) {
+                    ProvisioningOutcomeCard(didHex: device.didHex)
+                }
             }
             .padding(16)
         }
@@ -70,18 +73,22 @@ struct SavedDeviceDetailView: View {
             HStack(alignment: .top, spacing: 12) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .fill(Palette.accent.opacity(0.14))
-                    Image(systemName: device.hasSavedLTK ? "lock.shield" : "qrcode")
+                        .fill((device.isBLE ? Palette.info : Palette.accent).opacity(0.14))
+                    Image(systemName: device.hasSavedLTK
+                        ? "lock.shield"
+                        : (device.isBLE ? "dot.radiowaves.left.and.right" : "qrcode"))
                         .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(Palette.accent)
+                        .foregroundStyle(device.isBLE ? Palette.info : Palette.accent)
                 }
                 .frame(width: 50, height: 50)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(device.name)
                         .font(.system(size: 19, weight: .bold))
-                    Text("\(device.host):\(device.port)")
-                        .font(.system(size: 12, design: .monospaced))
+                    Text(device.endpointText)
+                        .font(.system(size: 11.5, design: .monospaced))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                     Text("DID \(device.didHex)")
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(.secondary)
@@ -92,6 +99,7 @@ struct SavedDeviceDetailView: View {
             }
 
             FlowLayout(spacing: 6) {
+                Pill(text: device.isBLE ? "BLE" : "UDP", color: device.isBLE ? Palette.info : Palette.accent)
                 if let categoryID = device.categoryID {
                     Pill(text: categoryID, color: Palette.info)
                 }
@@ -119,7 +127,9 @@ struct SavedDeviceDetailView: View {
                 Label(
                     device.hasSavedLTK
                         ? L("Connect with Saved LTK", "使用已保存的 LTK 连接", "使用已儲存 LTK 連線")
-                        : L("Connect & Pair", "连接并配对", "連線並配對"),
+                        : (device.isBLE
+                            ? L("Connect over BLE & Pair", "通过 BLE 连接并配对", "透過 BLE 連線並配對")
+                            : L("Connect & Pair", "连接并配对", "連線並配對")),
                     systemImage: "link.circle.fill"
                 )
                 .font(.headline)
@@ -129,17 +139,7 @@ struct SavedDeviceDetailView: View {
             .controlSize(.large)
             .disabled(store.isBusy)
 
-            Text(device.hasSavedLTK
-                ? L(
-                    "Connects to the device, reads product info, and opens a secure session with the saved LTK. If the device no longer recognizes the LTK, the inspector retries with the QR passcode.",
-                    "连接设备并明文读取产品信息，然后使用已保存的 LTK 建立安全会话。如果设备不再识别该 LTK（例如已恢复出厂设置），将自动改用二维码中的配对码重新关联。",
-                    "連線裝置並明文讀取產品資訊，然後使用已儲存的 LTK 建立安全會話。如果裝置不再識別該 LTK（例如已恢復出廠設定），將自動改用 QR Code 中的配對碼重新關聯。"
-                )
-                : L(
-                    "Connects to the device, reads product info, associates using the QR passcode, and establishes a secure session. The derived LTK is saved on this iPhone for next time.",
-                    "连接设备、明文读取产品信息，使用二维码中的配对码完成配置关联并建立安全会话。派生的 LTK 将保存在本机 iPhone 供下次使用。",
-                    "連線裝置、明文讀取產品資訊，使用 QR Code 中的配對碼完成設定關聯並建立安全會話。衍生的 LTK 將儲存在本機 iPhone 供下次使用。"
-                ))
+            Text(connectDescription(device))
             .font(.system(size: 11.5))
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -156,12 +156,58 @@ struct SavedDeviceDetailView: View {
         .card()
     }
 
+    private func connectDescription(_ device: SavedDevice) -> String {
+        if device.isBLE {
+            if device.hasSavedLTK {
+                return L(
+                    "Connects over BLE by peripheral identifier, reads product info, and opens a secure session with the saved LTK. If iOS no longer knows the peripheral, the inspector briefly scans to find it; if the device rejects the LTK, it retries with the saved passcode.",
+                    "根据外设标识通过 BLE 连接设备并明文读取产品信息，然后使用已保存的 LTK 建立安全会话。如果 iOS 已不认识该外设，会短暂扫描查找；如果设备拒绝该 LTK，则使用已保存的配对码重新关联。",
+                    "根據周邊識別透過 BLE 連線裝置並明文讀取產品資訊，然後使用已儲存的 LTK 建立安全會話。如果 iOS 已不認識該周邊，會短暫掃描尋找；如果裝置拒絕該 LTK，則使用已儲存的配對碼重新關聯。"
+                )
+            }
+            return L(
+                "Connects over BLE by peripheral identifier, reads product info, associates using the saved passcode, and establishes a secure session. The derived LTK is saved on this iPhone for next time.",
+                "根据外设标识通过 BLE 连接设备、明文读取产品信息，使用已保存的配对码完成配置关联并建立安全会话。派生的 LTK 将保存在本机 iPhone 供下次使用。",
+                "根據周邊識別透過 BLE 連線裝置、明文讀取產品資訊，使用已儲存的配對碼完成設定關聯並建立安全會話。衍生的 LTK 將儲存在本機 iPhone 供下次使用。"
+            )
+        }
+        if device.hasSavedLTK {
+            return L(
+                "Connects to the device, reads product info, and opens a secure session with the saved LTK. If the device no longer recognizes the LTK, the inspector retries with the QR passcode.",
+                "连接设备并明文读取产品信息，然后使用已保存的 LTK 建立安全会话。如果设备不再识别该 LTK（例如已恢复出厂设置），将自动改用二维码中的配对码重新关联。",
+                "連線裝置並明文讀取產品資訊，然後使用已儲存的 LTK 建立安全會話。如果裝置不再識別該 LTK（例如已恢復出廠設定），將自動改用 QR Code 中的配對碼重新關聯。"
+            )
+        }
+        return L(
+            "Connects to the device, reads product info, associates using the QR passcode, and establishes a secure session. The derived LTK is saved on this iPhone for next time.",
+            "连接设备、明文读取产品信息，使用二维码中的配对码完成配置关联并建立安全会话。派生的 LTK 将保存在本机 iPhone 供下次使用。",
+            "連線裝置、明文讀取產品資訊，使用 QR Code 中的配對碼完成設定關聯並建立安全會話。衍生的 LTK 將儲存在本機 iPhone 供下次使用。"
+        )
+    }
+
     private func qrInfoCard(_ device: SavedDevice) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(L("QR Device Information", "二维码设备信息", "QR Code 裝置資訊"))
+            Text(device.isBLE
+                ? L("BLE Device Information", "BLE 设备信息", "BLE 裝置資訊")
+                : L("QR Device Information", "二维码设备信息", "QR Code 裝置資訊"))
                 .font(.system(size: 13, weight: .semibold))
-            LabeledRow(title: L("Host", "主机", "主機"), value: device.host, mono: true)
-            LabeledRow(title: L("UDP port", "UDP 端口", "UDP 連接埠"), value: "\(device.port)", mono: true)
+            LabeledRow(
+                title: L("Transport", "传输方式", "傳輸方式"),
+                value: device.isBLE ? "BLE" : "UDP",
+                mono: true
+            )
+            if let bleIdentifier = device.bleIdentifier, !bleIdentifier.isEmpty {
+                LabeledRow(title: L("BLE identifier", "BLE 标识", "BLE 識別"), value: bleIdentifier, mono: true)
+            }
+            if let bleName = device.bleName, !bleName.isEmpty {
+                LabeledRow(title: L("BLE name", "BLE 名称", "BLE 名稱"), value: bleName, mono: true)
+            }
+            if !device.host.isEmpty {
+                LabeledRow(title: L("Host", "主机", "主機"), value: device.host, mono: true)
+            }
+            if device.port > 0 {
+                LabeledRow(title: L("UDP port", "UDP 端口", "UDP 連接埠"), value: "\(device.port)", mono: true)
+            }
             LabeledRow(title: L("Device DID", "设备 DID", "裝置 DID"), value: device.didHex, mono: true)
             if let formatVersion = device.formatVersion {
                 LabeledRow(
